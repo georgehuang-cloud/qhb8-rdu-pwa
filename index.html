@@ -48,6 +48,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
     }
     .btn-install-top {
       display: none;
@@ -59,6 +60,7 @@
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
+      white-space: nowrap;
     }
     .container {
       padding: 12px 14px;
@@ -371,11 +373,55 @@
     let lastBustTime = 0;
     let deferredPrompt = null;
 
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // Service Worker 自動更新邏輯
+    (function initServiceWorkerAutoUpdate() {
+      if (!('serviceWorker' in navigator)) return;
+
+      let hasReloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hasReloaded) return;
+        hasReloaded = true;
+        window.location.reload();
       });
-    }
+
+      async function checkSwUpdate(reg) {
+        if (!reg) return;
+        try {
+          await reg.update();
+          if (reg.waiting) {
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+          }
+        } catch (e) {}
+      }
+
+      window.addEventListener('load', async () => {
+        try {
+          const reg = await navigator.serviceWorker.register('./sw.js', {
+            updateViaCache: 'none'
+          });
+
+          reg.addEventListener('updatefound', () => {
+            const worker = reg.installing;
+            if (!worker) return;
+            worker.addEventListener('statechange', () => {
+              if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+                worker.postMessage({ type: 'SKIP_WAITING' });
+              }
+            });
+          });
+
+          await checkSwUpdate(reg);
+
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              checkSwUpdate(reg);
+            }
+          });
+        } catch (err) {
+          console.warn('Service Worker 註冊失敗：', err);
+        }
+      });
+    })();
 
     window.addEventListener('beforeinstallprompt', e => {
       e.preventDefault();
