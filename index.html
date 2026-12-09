@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#1a56db" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="RDU 回報" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <title>通路到貨／RMS 手機回報</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --card: #ffffff;
+      --primary: #1a56db;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --ok-bg: #dcfce7;
+      --ok-text: #166534;
+      --info-bg: #dbeafe;
+      --info-text: #1e40af;
+      --warn-bg: #fef3c7;
+      --warn-text: #92400e;
+      --err-bg: #fee2e2;
+      --err-text: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding-bottom: 40px;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: var(--primary);
+      color: #fff;
+      padding: 14px 16px;
+      font-size: 17px;
+      font-weight: 700;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .btn-install-top {
+      display: none;
+      background: #ffffff;
+      color: var(--primary);
+      border: none;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .container {
+      padding: 12px 14px;
+      max-width: 680px;
+      margin: 0 auto;
+    }
+    .panel {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 14px;
+      border: 1px solid var(--border);
+      margin-bottom: 12px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      font-weight: 600;
+    }
+    select, input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      font-size: 15px;
+      background: #fff;
+      color: var(--text);
+    }
+    .filter-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .chip-btn {
+      padding: 6px 11px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.12s ease;
+    }
+    .chip-btn:active { transform: scale(0.97); }
+    .chip-all {
+      background: #f3f4f6;
+      color: #374151;
+      border-color: #d1d5db;
+    }
+    .chip-all.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.25);
+    }
+    .chip-unreported { background: var(--err-bg); color: var(--err-text); }
+    .chip-incomplete { background: var(--warn-bg); color: var(--warn-text); }
+    .chip-arr-done { background: var(--info-bg); color: var(--info-text); }
+    .chip-rms-done { background: var(--ok-bg); color: var(--ok-text); }
+    .chip-unreported.active { box-shadow: 0 0 0 2px #dc2626; }
+    .chip-incomplete.active { box-shadow: 0 0 0 2px #d97706; }
+    .chip-arr-done.active { box-shadow: 0 0 0 2px #2563eb; }
+    .chip-rms-done.active { box-shadow: 0 0 0 2px #16a34a; }
+    .chip-refresh {
+      background: #fff;
+      color: var(--muted);
+      border-color: #d1d5db;
+      font-weight: 600;
+    }
+    .summary-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+      margin: 6px 2px 10px;
+    }
+    .store-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 10px;
+      cursor: pointer;
+      transition: transform 0.08s ease;
+    }
+    .store-card:active { transform: scale(0.99); }
+    .store-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .store-title {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+    .ch-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      background: #eef2ff;
+      color: #3730a3;
+      padding: 2px 7px;
+      border-radius: 5px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .b-ok { background: var(--ok-bg); color: var(--ok-text); }
+    .b-info { background: var(--info-bg); color: var(--info-text); }
+    .b-warn { background: var(--warn-bg); color: var(--warn-text); }
+    .b-err { background: var(--err-bg); color: var(--err-text); }
+    .b-gray { background: #f3f4f6; color: #4b5563; }
+    .store-meta {
+      margin-top: 6px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    #editorModal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      background: var(--bg);
+      overflow-y: auto;
+    }
+    .modal-head {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .metric-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .metric-card.border-red {
+      border-left: 4px solid #dc2626;
+      background: #fffafa;
+    }
+    .metric-card.border-blue {
+      border-left: 4px solid #2563eb;
+      background: #f8fbff;
+    }
+    .metric-card.border-green {
+      border-left: 4px solid #16a34a;
+      background: #f6fdf9;
+    }
+    .metric-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      margin-bottom: 8px;
+      font-size: 15px;
+    }
+    .target-pill {
+      font-size: 12px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    .btn-primary {
+      width: 100%;
+      padding: 13px;
+      border: none;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-primary:disabled { opacity: 0.6; }
+    .btn-secondary {
+      padding: 8px 12px;
+      border: 1px solid #d1d5db;
+      border-radius: 8px;
+      background: #fff;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #111827;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 14px;
+      z-index: 100;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <span>QHB8 RDU 手機回報系統</span>
+    <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+  </header>
+
+  <div class="container">
+    <div class="panel">
+      <div class="grid-2">
+        <div>
+          <label for="selChannel">1. 通路</label>
+          <select id="selChannel" onchange="onChannelChange()"></select>
+        </div>
+        <div>
+          <label for="selMd">2. 專員（MD）</label>
+          <select id="selMd" onchange="onLocalFilterChange()"></select>
+        </div>
+      </div>
+
+      <div class="grid-2" style="margin-top:10px;">
+        <div>
+          <label for="selArea">3. 大區</label>
+          <select id="selArea" onchange="onLocalFilterChange()"></select>
+        </div>
+        <div>
+          <label for="selSubArea">4. 小區</label>
+          <select id="selSubArea" onchange="onLocalFilterChange()"></select>
+        </div>
+      </div>
+
+      <div style="margin-top:10px;">
+        <label for="txtSearch">搜尋（店名 / MCS CODE / 通路 / 專員）</label>
+        <input id="txtSearch" type="text" placeholder="輸入關鍵字快速搜尋..." oninput="renderStores()" />
+      </div>
+
+      <div class="filter-actions">
+        <button class="chip-btn chip-all active" id="chipALL" onclick="setStatusFilter('ALL')">全部</button>
+        <button class="chip-btn chip-unreported" id="chipUNREPORTED" onclick="setStatusFilter('未回報')">未回報</button>
+        <button class="chip-btn chip-unreported" id="chipABNORMAL" onclick="setStatusFilter('異常')">異常</button>
+        <button class="chip-btn chip-unreported" id="chipNO_ARRIVAL" onclick="setStatusFilter('未到貨')">未到貨</button>
+        <button class="chip-btn chip-incomplete" id="chipINCOMPLETE" onclick="setStatusFilter('未完成')">未完成</button>
+        <button class="chip-btn chip-arr-done" id="chipARR_DONE" onclick="setStatusFilter('到貨完成')">到貨完成</button>
+        <button class="chip-btn chip-rms-done" id="chipRMS_DONE" onclick="setStatusFilter('開通完成')">開通完成</button>
+        <button class="chip-btn chip-refresh" onclick="handleRefreshClick()">重新整理</button>
+      </div>
+    </div>
+
+    <div class="summary-bar">
+      <span id="lblCount">載入中...</span>
+      <span id="lblHint">點選店家卡片填寫</span>
+    </div>
+
+    <div id="storeList"></div>
+  </div>
+
+  <div id="editorModal">
+    <div class="modal-head">
+      <button class="btn-secondary" onclick="closeEditor()">← 返回清單</button>
+      <div style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="edTitle"></div>
+      <div style="width:60px;"></div>
+    </div>
+    <div class="container" id="edBody"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // 請替換為你的 Google Apps Script 正式部署網址（結尾為 /exec）
+    const GAS_API_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+
+    const CHANNELS = [
+      { value: 'ALL', label: '不限通路（全部通路）' },
+      { value: 'SES', label: 'SES' },
+      { value: 'POP UP STORE', label: 'POP UP STORE' },
+      { value: 'STS_M', label: 'STS_M' },
+      { value: 'STS_IT', label: 'STS_IT' },
+      { value: 'SCS', label: 'SCS' },
+      { value: 'CHT_SENAO', label: 'CHT_SENAO' },
+      { value: 'TWM DS', label: 'TWM DS' },
+      { value: 'TWM FS', label: 'TWM FS' },
+      { value: 'FET DS', label: 'FET DS' },
+      { value: 'FET FS', label: 'FET FS' }
+    ];
+
+    let allStores = [];
+    let statusFilter = 'ALL';
+    let currentStore = null;
+    let lastBustTime = 0;
+    let deferredPrompt = null;
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
+    window.addEventListener('beforeinstallprompt', e => {
+      e.preventDefault();
+      deferredPrompt = e;
+      const btn = document.getElementById('btnInstallPwa');
+      if (btn) btn.style.display = 'inline-block';
+    });
+
+    function installPwa() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.finally(() => {
+        deferredPrompt = null;
+        const btn = document.getElementById('btnInstallPwa');
+        if (btn) btn.style.display = 'none';
+      });
+    }
+
+    async function apiGet(paramsObj) {
+      const qs = new URLSearchParams(paramsObj).toString();
+      const resp = await fetch(`${GAS_API_URL}?${qs}`, { method: 'GET' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    }
+
+    async function apiPost(payload) {
+      const resp = await fetch(GAS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
+    }
+
+    function savePrefs() {
+      localStorage.setItem('rdu_pwa_pref_v1', JSON.stringify({
+        channel: document.getElementById('selChannel').value,
+        area: document.getElementById('selArea').value,
+        subArea: document.getElementById('selSubArea').value,
+        md: document.getElementById('selMd').value
+      }));
+    }
+
+    function getPrefs() {
+      try {
+        return JSON.parse(localStorage.getItem('rdu_pwa_pref_v1') || '{}');
+      } catch (e) {
+        return {};
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const selCh = document.getElementById('selChannel');
+      CHANNELS.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.value;
+        opt.textContent = c.label;
+        selCh.appendChild(opt);
+      });
+
+      const pref = getPrefs();
+      if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
+        selCh.value = pref.channel;
+      } else {
+        selCh.value = 'ALL';
+      }
+      onChannelChange(true);
+    });
+
+    function fillSelect(id, list, firstLabel, selectedVal) {
+      const sel = document.getElementById(id);
+      sel.innerHTML = '';
+      const opt0 = document.createElement('option');
+      opt0.value = '';
+      opt0.textContent = firstLabel;
+      sel.appendChild(opt0);
+
+      list.forEach(v => {
+        const op = document.createElement('option');
+        op.value = v;
+        op.textContent = v;
+        if (v === selectedVal) op.selected = true;
+        sel.appendChild(op);
+      });
+    }
+
+    async function onChannelChange(isInitial = false) {
+      const sheet = document.getElementById('selChannel').value;
+      const pref = isInitial ? getPrefs() : {};
+      document.getElementById('lblCount').textContent = '讀取篩選條件中...';
+
+      try {
+        const res = await apiGet({ action: 'filters', sheet, bust: '0' });
+        if (!res.ok) return showToast(res.message || '讀取失敗');
+        fillSelect('selArea', res.areas || [], '全部大區', pref.area || '');
+        fillSelect('selSubArea', res.subAreas || [], '全部小區', pref.subArea || '');
+        fillSelect('selMd', res.mds || [], '全部專員', pref.md || '');
+        await loadStores(false, true);
+      } catch (err) {
+        showToast('錯誤：' + err.message);
+      }
+    }
+
+    function onLocalFilterChange() {
+      savePrefs();
+      renderStores();
+    }
+
+    function handleRefreshClick() {
+      const now = Date.now();
+      const shouldBust = (now - lastBustTime) > 5000;
+      if (shouldBust) lastBustTime = now;
+      loadStores(shouldBust, true);
+    }
+
+    async function loadStores(bustCache, resetLocalFilters) {
+      savePrefs();
+      const sheet = document.getElementById('selChannel').value;
+      if (resetLocalFilters) {
+        document.getElementById('lblCount').textContent = '查詢店家清單中...';
+      }
+
+      try {
+        const res = await apiGet({
+          action: 'stores',
+          sheet,
+          area: '',
+          subArea: '',
+          md: '',
+          bust: bustCache ? '1' : '0'
+        });
+        if (!res.ok) return showToast(res.message || '查詢失敗');
+        allStores = res.stores || [];
+        renderStores();
+      } catch (err) {
+        showToast('錯誤：' + err.message);
+      }
+    }
+
+    function setStatusFilter(mode) {
+      statusFilter = mode;
+      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
+        const idMap = {
+          'ALL': 'chipALL',
+          '未回報': 'chipUNREPORTED',
+          '異常': 'chipABNORMAL',
+          '未到貨': 'chipNO_ARRIVAL',
+          '未完成': 'chipINCOMPLETE',
+          '到貨完成': 'chipARR_DONE',
+          '開通完成': 'chipRMS_DONE'
+        };
+        const el = document.getElementById(idMap[m]);
+        if (el) el.classList.toggle('active', mode === m);
+      });
+      renderStores();
+    }
+
+    function getSearchMatchedStores() {
+      const kw = document.getElementById('txtSearch').value.trim().toLowerCase();
+      const area = document.getElementById('selArea').value;
+      const subArea = document.getElementById('selSubArea').value;
+      const md = document.getElementById('selMd').value;
+
+      return allStores.filter(st => {
+        if (area && st.area !== area) return false;
+        if (subArea && st.subArea !== subArea) return false;
+        if (md && st.md !== md) return false;
+        if (!kw) return true;
+        const hay = (
+          (st.storeName || '') + ' ' +
+          (st.mcsCode || '') + ' ' +
+          (st.sheet || '') + ' ' +
+          (st.md || '')
+        ).toLowerCase();
+        return hay.includes(kw);
+      });
+    }
+
+    function updateStatusChipCounts(baseList) {
+      const counts = {
+        'ALL': baseList.length,
+        '未回報': 0,
+        '異常': 0,
+        '未到貨': 0,
+        '未完成': 0,
+        '到貨完成': 0,
+        '開通完成': 0
+      };
+      baseList.forEach(st => {
+        if (counts.hasOwnProperty(st.status)) {
+          counts[st.status] += 1;
+        }
+      });
+
+      document.getElementById('chipALL').textContent = `全部 (${counts['ALL']})`;
+      document.getElementById('chipUNREPORTED').textContent = `未回報 (${counts['未回報']})`;
+      document.getElementById('chipABNORMAL').textContent = `異常 (${counts['異常']})`;
+      document.getElementById('chipNO_ARRIVAL').textContent = `未到貨 (${counts['未到貨']})`;
+      document.getElementById('chipINCOMPLETE').textContent = `未完成 (${counts['未完成']})`;
+      document.getElementById('chipARR_DONE').textContent = `到貨完成 (${counts['到貨完成']})`;
+      document.getElementById('chipRMS_DONE').textContent = `開通完成 (${counts['開通完成']})`;
+    }
+
+    function renderStores() {
+      const searchMatched = getSearchMatchedStores();
+      updateStatusChipCounts(searchMatched);
+
+      const list = searchMatched.filter(st => {
+        if (statusFilter !== 'ALL' && st.status !== statusFilter) return false;
+        return true;
+      });
+
+      document.getElementById('lblCount').textContent = `共 ${list.length} 家符合條件（目前載入 ${allStores.length} 家）`;
+      const container = document.getElementById('storeList');
+      container.innerHTML = '';
+
+      if (list.length === 0) {
+        container.innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">目前沒有符合條件的店家</div>';
+        return;
+      }
+
+      list.forEach(st => {
+        let badgeClass = 'b-gray';
+        if (st.status === '開通完成') badgeClass = 'b-ok';
+        else if (st.status === '到貨完成') badgeClass = 'b-info';
+        else if (st.status === '未完成') badgeClass = 'b-warn';
+        else if (st.status === '未回報' || st.status === '未到貨' || st.status === '異常') badgeClass = 'b-err';
+
+        const div = document.createElement('div');
+        div.className = 'store-card';
+        div.onclick = () => openEditor(st.sheet, st.mcsCode);
+        div.innerHTML = `
+          <div class="store-top">
+            <div class="store-title">
+              <span class="ch-tag">${escapeHtml(st.sheet)}</span>${escapeHtml(st.storeName || st.mcsCode)}
+            </div>
+            <span class="badge ${badgeClass}">${escapeHtml(st.status)}</span>
+          </div>
+          <div class="store-meta">
+            CODE：${escapeHtml(st.mcsCode)} ｜ 區域：${escapeHtml(st.subArea || st.area || '-')} ｜ MD：${escapeHtml(st.md || '-')}
+          </div>
+        `;
+        container.appendChild(div);
+      });
+    }
+
+    async function openEditor(sheetName, mcsCode) {
+      document.getElementById('edTitle').textContent = `${sheetName}｜${mcsCode}`;
+      document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
+      document.getElementById('editorModal').style.display = 'block';
+
+      try {
+        const res = await apiGet({ action: 'detail', sheet: sheetName, mcsCode, bust: '0' });
+        if (!res.ok || !res.store) {
+          showToast(res.message || '載入失敗');
+          return closeEditor();
+        }
+        renderEditorForm(res.store);
+      } catch (err) {
+        showToast('載入錯誤：' + err.message);
+        closeEditor();
+      }
+    }
+
+    function isAbnormalFieldFrontend(val) {
+      if (val === null || val === undefined) return false;
+      if (typeof val === 'number') return isNaN(val);
+      const s = String(val).trim();
+      if (s === '') return false;
+      if (/[\uFF01-\uFF5E\u3000]/.test(s)) return true;
+      if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
+      return false;
+    }
+
+    function parseNumOrNull(val) {
+      if (val === null || val === undefined) return null;
+      let s = String(val).trim();
+      if (s === '') return null;
+      s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+      const n = Number(s);
+      return isNaN(n) ? null : n;
+    }
+
+    function getItemColorMode(it) {
+      const targetNum = parseNumOrNull(it.target);
+      if (targetNum === null || targetNum <= 0) return 'red';
+      if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
+
+      const arrStr = String(it.arrival ?? '').trim();
+      const rmsStr = String(it.rms ?? '').trim();
+      const arrNum = parseNumOrNull(arrStr);
+      const rmsNum = parseNumOrNull(rmsStr);
+
+      const arrivalMatchesTarget = (arrStr !== '' && arrNum !== null && arrNum === targetNum);
+      if (!arrivalMatchesTarget) return 'red';
+      if (rmsStr !== '' && rmsNum !== null && rmsNum === targetNum) return 'green';
+      if (rmsStr === '' || (rmsNum !== null && rmsNum === 0)) return 'blue';
+      return 'red';
+    }
+
+    function colorPriority(mode) {
+      if (mode === 'red') return 0;
+      if (mode === 'blue') return 1;
+      return 2;
+    }
+
+    function renderEditorForm(st) {
+      currentStore = JSON.parse(JSON.stringify(st));
+      currentStore.items = (currentStore.items || [])
+        .filter(it => Number(it.target) > 0)
+        .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
+
+      document.getElementById('edTitle').textContent = `${currentStore.sheet}｜${currentStore.storeName || currentStore.mcsCode}`;
+      const body = document.getElementById('edBody');
+
+      let html = `
+        <div class="panel">
+          <div style="font-size:13px;color:#6b7280;">
+            通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong> ｜ MD：<strong>${escapeHtml(currentStore.md || '-')}</strong>
+          </div>
+          <div style="font-size:13px;color:#6b7280;margin-top:4px;">
+            區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>
+          </div>
+        </div>
+      `;
+
+      if (currentStore.items.length === 0) {
+        html += `<div class="panel" style="text-align:center;color:#6b7280;">此店家目前沒有目標數（配量皆為 0）</div>`;
+      } else {
+        currentStore.items.forEach((it, idx) => {
+          const mode = getItemColorMode(it);
+          const borderClass = mode === 'green' ? 'border-green' : (mode === 'blue' ? 'border-blue' : 'border-red');
+          html += `
+            <div class="metric-card ${borderClass}" id="metricCard_${idx}">
+              <div class="metric-head">
+                <span>${escapeHtml(it.label)}</span>
+                <span class="target-pill">目標數：${escapeHtml(String(it.target))}</span>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label>到貨數</label>
+                  <input type="text" inputmode="numeric" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" oninput="onMetricInput(${idx})" placeholder="輸入到貨數" />
+                </div>
+                <div>
+                  <label>RMS 開通數</label>
+                  <input type="text" inputmode="numeric" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" oninput="onMetricInput(${idx})" placeholder="輸入 RMS 數" />
+                </div>
+              </div>
+            </div>
+          `;
+        });
+      }
+
+      html += `
+        <div class="panel">
+          <div style="margin-bottom:10px;">
+            <label for="edNote">備註</label>
+            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="輸入現場狀況或備註..." />
+          </div>
+          <div>
+            <label for="edRmsErr">RMS 異常備註（異常請填 V）</label>
+            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="若 RMS 異常請輸入 V" />
+          </div>
+        </div>
+
+        <button class="btn-primary" id="btnSave" onclick="submitUpdate()">儲存並同步至總表</button>
+      `;
+
+      body.innerHTML = html;
+    }
+
+    function onMetricInput(idx) {
+      if (!currentStore || !currentStore.items[idx]) return;
+      const arrInp = document.querySelector(`#edBody input[data-idx="${idx}"][data-field="arrival"]`);
+      const rmsInp = document.querySelector(`#edBody input[data-idx="${idx}"][data-field="rms"]`);
+      if (arrInp) currentStore.items[idx].arrival = arrInp.value;
+      if (rmsInp) currentStore.items[idx].rms = rmsInp.value;
+
+      const card = document.getElementById(`metricCard_${idx}`);
+      if (!card) return;
+      card.classList.remove('border-red', 'border-blue', 'border-green');
+      const mode = getItemColorMode(currentStore.items[idx]);
+      card.classList.add(mode === 'green' ? 'border-green' : (mode === 'blue' ? 'border-blue' : 'border-red'));
+    }
+
+    function closeEditor() {
+      document.getElementById('editorModal').style.display = 'none';
+      currentStore = null;
+    }
+
+    async function submitUpdate() {
+      if (!currentStore) return;
+      const btn = document.getElementById('btnSave');
+      btn.disabled = true;
+      btn.textContent = '同步寫入中...';
+
+      const inputs = document.querySelectorAll('#edBody input[data-idx]');
+      inputs.forEach(inp => {
+        const idx = Number(inp.getAttribute('data-idx'));
+        const field = inp.getAttribute('data-field');
+        currentStore.items[idx][field] = inp.value;
+      });
+
+      const payload = {
+        sheet: currentStore.sheet,
+        mcsCode: currentStore.mcsCode,
+        items: currentStore.items.map(x => ({ key: x.key, arrival: x.arrival, rms: x.rms })),
+        note: document.getElementById('edNote').value,
+        rmsError: document.getElementById('edRmsErr').value
+      };
+
+      try {
+        const res = await apiPost(payload);
+        btn.disabled = false;
+        btn.textContent = '儲存並同步至總表';
+        if (!res.ok) return showToast(res.message || '寫入失敗');
+
+        const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+        if (targetIdx !== -1 && res.status) {
+          allStores[targetIdx].status = res.status;
+        }
+
+        showToast(res.message || '已同步');
+        closeEditor();
+        renderStores();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '儲存並同步至總表';
+        showToast('寫入錯誤：' + err.message);
+      }
+    }
+
+    function escapeHtml(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function escapeAttr(s) {
+      return escapeHtml(s);
+    }
+  </script>
+</body>
+</html>
