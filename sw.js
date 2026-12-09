@@ -1,4 +1,4 @@
-const APP_VERSION = '20261209-2'; // 每次修改介面或前端檔案時，更新這個版本號
+const APP_VERSION = '20261209-4'; // 每次修改介面或前端檔案時，更新這個版本號
 const CACHE_NAME = 'qhb8-rdu-pwa-' + APP_VERSION;
 const BASE_PATH = '/qhb8-rdu-pwa/';
 
