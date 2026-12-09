@@ -1,5 +1,4 @@
-const CACHE_VERSION = '20261209-v2'; // 每次改版請修改這裡
-const CACHE_NAME = 'qhb8-rdu-pwa-' + CACHE_VERSION;
+const CACHE_NAME = 'qhb8-rdu-pwa-v3'; // 每次改版都換成新的名稱（例如 v4、v5）
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -20,7 +19,9 @@ self.addEventListener('activate', event => {
     caches.keys()
       .then(keys =>
         Promise.all(
-          keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))
+          keys
+            .filter(k => k !== CACHE_NAME)
+            .map(k => caches.delete(k))
         )
       )
       .then(() => self.clients.claim())
@@ -37,7 +38,7 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
 
-  // 只處理同源檔案，Google Apps Script API 走即時網路
+  // 只處理同源靜態檔，Google Apps Script API 走即時網路
   if (url.origin !== self.location.origin) return;
 
   const isHtml =
