@@ -60,6 +60,31 @@
       font-weight: 700;
       cursor: pointer;
     }
+    .pwa-install-bar {
+      background: #eff6ff;
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      font-size: 13px;
+      line-height: 1.5;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .pwa-install-btn {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      white-space: nowrap;
+      cursor: pointer;
+    }
     .container {
       padding: 12px 14px;
       max-width: 680px;
@@ -284,36 +309,47 @@
 <body>
   <header>
     <span>QHB8 RDU 手機回報系統</span>
-    <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+    <button class="btn-install-top" id="btnInstallPwa" onclick="triggerPwaInstall()">安裝 APP</button>
   </header>
 
   <div class="container">
+    <div class="pwa-install-bar" id="pwaInstallBar">
+      <span id="pwaInstallMsg">將系統安裝到手機桌面，下次直接點圖示開啟。</span>
+      <button class="pwa-install-btn" id="pwaInstallActionBtn" onclick="triggerPwaInstall()" style="display:none;">立即安裝</button>
+    </div>
+
     <div class="panel">
       <div class="grid-2">
         <div>
-          <label for="selChannel">1. 通路</label>
-          <select id="selChannel" onchange="onChannelChange()"></select>
+          <label for="selModel">0. 機型報表</label>
+          <select id="selModel" onchange="onModelChange()"></select>
         </div>
         <div>
-          <label for="selMd">2. 專員（MD）</label>
-          <select id="selMd" onchange="onLocalFilterChange()"></select>
+          <label for="selChannel">1. 通路</label>
+          <select id="selChannel" onchange="onChannelChange()"></select>
         </div>
       </div>
 
       <div class="grid-2" style="margin-top:10px;">
         <div>
+          <label for="selMd">2. 專員（MD）</label>
+          <select id="selMd" onchange="onLocalFilterChange()"></select>
+        </div>
+        <div>
           <label for="selArea">3. 大區</label>
           <select id="selArea" onchange="onLocalFilterChange()"></select>
         </div>
+      </div>
+
+      <div class="grid-2" style="margin-top:10px;">
         <div>
           <label for="selSubArea">4. 小區</label>
           <select id="selSubArea" onchange="onLocalFilterChange()"></select>
         </div>
-      </div>
-
-      <div style="margin-top:10px;">
-        <label for="txtSearch">搜尋（店名 / MCS CODE / 通路 / 專員）</label>
-        <input id="txtSearch" type="text" placeholder="輸入關鍵字快速搜尋..." oninput="renderStores()" />
+        <div>
+          <label for="txtSearch">搜尋（店名 / MCS CODE / 通路 / 專員）</label>
+          <input id="txtSearch" type="text" placeholder="輸入關鍵字快速搜尋..." oninput="renderStores()" />
+        </div>
       </div>
 
       <div class="filter-actions">
@@ -349,7 +385,14 @@
 
   <script>
     // 請替換為你的 Google Apps Script 正式部署網址（結尾為 /exec）
-    const GAS_API_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+    const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+
+    // 請與 Code.gs 的 MODEL_SPREADSHEET_MAP 保持一致
+    const MODELS = [
+      { key: 'DEFAULT', label: '預設機型報表' },
+      { key: 'MODEL_2', label: '第二機型報表' },
+      { key: 'MODEL_3', label: '第三機型報表' }
+    ];
 
     const CHANNELS = [
       { value: 'ALL', label: '不限通路（全部通路）' },
@@ -380,32 +423,63 @@
     window.addEventListener('beforeinstallprompt', e => {
       e.preventDefault();
       deferredPrompt = e;
-      const btn = document.getElementById('btnInstallPwa');
-      if (btn) btn.style.display = 'inline-block';
+      const topBtn = document.getElementById('btnInstallPwa');
+      const barBtn = document.getElementById('pwaInstallActionBtn');
+      const msgEl = document.getElementById('pwaInstallMsg');
+      if (topBtn) topBtn.style.display = 'inline-block';
+      if (barBtn) barBtn.style.display = 'inline-block';
+      if (msgEl) msgEl.textContent = '點右側「立即安裝」即可將 APP 圖示加到桌面。';
     });
 
-    function installPwa() {
+    function triggerPwaInstall() {
       if (!deferredPrompt) return;
       deferredPrompt.prompt();
       deferredPrompt.userChoice.finally(() => {
         deferredPrompt = null;
-        const btn = document.getElementById('btnInstallPwa');
-        if (btn) btn.style.display = 'none';
+        const topBtn = document.getElementById('btnInstallPwa');
+        const barBtn = document.getElementById('pwaInstallActionBtn');
+        if (topBtn) topBtn.style.display = 'none';
+        if (barBtn) barBtn.style.display = 'none';
       });
     }
 
+    (function initPwaPlatformHint() {
+      const bar = document.getElementById('pwaInstallBar');
+      const msgEl = document.getElementById('pwaInstallMsg');
+      if (!bar || !msgEl) return;
+
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) {
+        bar.style.display = 'none';
+        return;
+      }
+
+      const ua = navigator.userAgent || '';
+      if (/iPhone|iPad|iPod/i.test(ua)) {
+        msgEl.innerHTML = '在 Safari 點下方「<strong>分享</strong>」＞「<strong>加入主畫面</strong>」即可建立桌面圖示。';
+      } else if (/Line|FBAN|FBAV|Instagram/i.test(ua)) {
+        msgEl.innerHTML = '目前在內嵌瀏覽器，請改用 <strong>Chrome</strong> 開啟此連結以安裝 APP。';
+      }
+    })();
+
+    function getCurrentModel() {
+      const sel = document.getElementById('selModel');
+      return (sel && sel.value) || (MODELS[0] && MODELS[0].key) || 'DEFAULT';
+    }
+
     async function apiGet(paramsObj) {
-      const qs = new URLSearchParams(paramsObj).toString();
+      const fullParams = Object.assign({ model: getCurrentModel() }, paramsObj || {});
+      const qs = new URLSearchParams(fullParams).toString();
       const resp = await fetch(`${GAS_API_URL}?${qs}`, { method: 'GET' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return resp.json();
     }
 
     async function apiPost(payload) {
+      const fullPayload = Object.assign({ model: getCurrentModel() }, payload || {});
       const resp = await fetch(GAS_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(fullPayload)
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return resp.json();
@@ -420,7 +494,8 @@
     }
 
     function savePrefs() {
-      localStorage.setItem('rdu_pwa_pref_v1', JSON.stringify({
+      localStorage.setItem('rdu_pwa_pref_v2', JSON.stringify({
+        model: getCurrentModel(),
         channel: document.getElementById('selChannel').value,
         area: document.getElementById('selArea').value,
         subArea: document.getElementById('selSubArea').value,
@@ -430,13 +505,21 @@
 
     function getPrefs() {
       try {
-        return JSON.parse(localStorage.getItem('rdu_pwa_pref_v1') || '{}');
+        return JSON.parse(localStorage.getItem('rdu_pwa_pref_v2') || '{}');
       } catch (e) {
         return {};
       }
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      const selModel = document.getElementById('selModel');
+      MODELS.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.key;
+        opt.textContent = m.label;
+        selModel.appendChild(opt);
+      });
+
       const selCh = document.getElementById('selChannel');
       CHANNELS.forEach(c => {
         const opt = document.createElement('option');
@@ -446,6 +529,9 @@
       });
 
       const pref = getPrefs();
+      if (pref.model && MODELS.some(x => x.key === pref.model)) {
+        selModel.value = pref.model;
+      }
       if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
         selCh.value = pref.channel;
       } else {
@@ -469,6 +555,11 @@
         if (v === selectedVal) op.selected = true;
         sel.appendChild(op);
       });
+    }
+
+    async function onModelChange() {
+      savePrefs();
+      await onChannelChange(false);
     }
 
     async function onChannelChange(isInitial = false) {
@@ -790,6 +881,7 @@
       });
 
       const payload = {
+        model: getCurrentModel(),
         sheet: currentStore.sheet,
         mcsCode: currentStore.mcsCode,
         items: currentStore.items.map(x => ({ key: x.key, arrival: x.arrival, rms: x.rms })),
