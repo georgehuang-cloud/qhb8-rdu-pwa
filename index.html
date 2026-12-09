@@ -74,6 +74,9 @@
       border: 1px solid var(--border);
       margin-bottom: 12px;
     }
+    .report-row {
+      margin-bottom: 10px;
+    }
     .grid-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -291,6 +294,11 @@
 
   <div class="container">
     <div class="panel">
+      <div class="report-row">
+        <label for="selReport">回報報表選擇</label>
+        <select id="selReport" onchange="onReportChange()"></select>
+      </div>
+
       <div class="grid-2">
         <div>
           <label for="selChannel">1. 通路</label>
@@ -350,8 +358,22 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    // 請替換為你的 Google Apps Script 正式部署網址（結尾為 /exec）
-    const GAS_API_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+    // 共用原本的 GAS 網址，不需另外發布第二支 /exec
+    const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+
+    // spreadsheetId 可直接填「試算表 ID」或「整段 Google 試算表網頁連結」
+    const REPORTS = [
+      {
+        value: 'DEFAULT',
+        label: '報表一：QHB8 RDU 主報表',
+        spreadsheetId: ''
+      },
+      {
+        value: 'REPORT_2',
+        label: '報表二：第二份報表',
+        spreadsheetId: '1OCe97KnThCNH7amP2Mnxqda_uZTiwDuQID3q1P9GzUs'
+      }
+    ];
 
     const CHANNELS = [
       { value: 'ALL', label: '不限通路（全部通路）' },
@@ -440,18 +462,33 @@
       });
     }
 
+    function getCurrentReport() {
+      const val = document.getElementById('selReport')?.value || REPORTS[0].value;
+      return REPORTS.find(r => r.value === val) || REPORTS[0];
+    }
+
     async function apiGet(paramsObj) {
-      const qs = new URLSearchParams(paramsObj).toString();
-      const resp = await fetch(`${GAS_API_URL}?${qs}`, { method: 'GET' });
+      const rep = getCurrentReport();
+      const qs = new URLSearchParams({
+        report: rep.value,
+        spreadsheetId: rep.spreadsheetId || '',
+        ...paramsObj
+      }).toString();
+      const resp = await fetch(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return resp.json();
     }
 
     async function apiPost(payload) {
-      const resp = await fetch(GAS_API_URL, {
+      const rep = getCurrentReport();
+      const resp = await fetch(SHARED_GAS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({
+          report: rep.value,
+          spreadsheetId: rep.spreadsheetId || '',
+          ...payload
+        })
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return resp.json();
@@ -467,6 +504,7 @@
 
     function savePrefs() {
       localStorage.setItem('rdu_pwa_pref_v1', JSON.stringify({
+        report: document.getElementById('selReport').value,
         channel: document.getElementById('selChannel').value,
         area: document.getElementById('selArea').value,
         subArea: document.getElementById('selSubArea').value,
@@ -483,6 +521,14 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      const selRep = document.getElementById('selReport');
+      REPORTS.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.value;
+        opt.textContent = r.label;
+        selRep.appendChild(opt);
+      });
+
       const selCh = document.getElementById('selChannel');
       CHANNELS.forEach(c => {
         const opt = document.createElement('option');
@@ -492,6 +538,12 @@
       });
 
       const pref = getPrefs();
+      if (pref.report && REPORTS.some(r => r.value === pref.report)) {
+        selRep.value = pref.report;
+      } else {
+        selRep.value = REPORTS[0].value;
+      }
+
       if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
         selCh.value = pref.channel;
       } else {
@@ -515,6 +567,13 @@
         if (v === selectedVal) op.selected = true;
         sel.appendChild(op);
       });
+    }
+
+    async function onReportChange() {
+      savePrefs();
+      allStores = [];
+      document.getElementById('storeList').innerHTML = '';
+      await onChannelChange(false);
     }
 
     async function onChannelChange(isInitial = false) {
