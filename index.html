@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="RDU 回報" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
   <title>通路到貨／RMS 手機回報</title>
   <style>
     :root {
@@ -43,34 +45,25 @@
       font-size: 17px;
       font-weight: 700;
       box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .btn-install-top {
+      display: none;
+      background: #ffffff;
+      color: var(--primary);
+      border: none;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
     }
     .container {
       padding: 12px 14px;
       max-width: 680px;
       margin: 0 auto;
-    }
-    .install-banner {
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      color: #1e3a8a;
-      border-radius: 12px;
-      padding: 10px 12px;
-      margin-bottom: 12px;
-      font-size: 13px;
-      line-height: 1.5;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-    .install-close {
-      background: transparent;
-      border: none;
-      color: #1e40af;
-      font-size: 16px;
-      font-weight: 700;
-      cursor: pointer;
-      padding: 2px 6px;
     }
     .panel {
       background: var(--card);
@@ -289,16 +282,12 @@
   </style>
 </head>
 <body>
-  <header>QHB8 RDU 手機回報系統</header>
+  <header>
+    <span>QHB8 RDU 手機回報系統</span>
+    <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+  </header>
 
   <div class="container">
-    <div class="install-banner" id="installBanner">
-      <div id="installText">
-        <strong>變成桌面 APP 圖示：</strong>點瀏覽器選單「加到主畫面」或「加入主畫面」，下次直接點圖示進入。
-      </div>
-      <button class="install-close" onclick="dismissInstallBanner()" aria-label="關閉">×</button>
-    </div>
-
     <div class="panel">
       <div class="grid-2">
         <div>
@@ -359,6 +348,9 @@
   <div class="toast" id="toast"></div>
 
   <script>
+    // 請替換為你的 Google Apps Script 正式部署網址（結尾為 /exec）
+    const GAS_API_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+
     const CHANNELS = [
       { value: 'ALL', label: '不限通路（全部通路）' },
       { value: 'SES', label: 'SES' },
@@ -377,34 +369,47 @@
     let statusFilter = 'ALL';
     let currentStore = null;
     let lastBustTime = 0;
+    let deferredPrompt = null;
 
-    function dismissInstallBanner() {
-      const el = document.getElementById('installBanner');
-      if (el) el.style.display = 'none';
-      try {
-        localStorage.setItem('rdu_hide_install_banner', '1');
-      } catch (e) {}
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
     }
 
-    (function initInstallHint() {
-      try {
-        if (localStorage.getItem('rdu_hide_install_banner') === '1') {
-          const el = document.getElementById('installBanner');
-          if (el) el.style.display = 'none';
-          return;
-        }
-      } catch (e) {}
+    window.addEventListener('beforeinstallprompt', e => {
+      e.preventDefault();
+      deferredPrompt = e;
+      const btn = document.getElementById('btnInstallPwa');
+      if (btn) btn.style.display = 'inline-block';
+    });
 
-      const ua = navigator.userAgent || '';
-      const textEl = document.getElementById('installText');
-      if (!textEl) return;
+    function installPwa() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.finally(() => {
+        deferredPrompt = null;
+        const btn = document.getElementById('btnInstallPwa');
+        if (btn) btn.style.display = 'none';
+      });
+    }
 
-      if (/iPhone|iPad|iPod/i.test(ua)) {
-        textEl.innerHTML = '<strong>加入 iPhone 桌面：</strong>點下方「分享」圖示 → 往下滑選「<strong>加入主畫面</strong>」。';
-      } else if (/Android/i.test(ua)) {
-        textEl.innerHTML = '<strong>加入 Android 桌面：</strong>點右上角「<strong>⋮</strong>」→ 選「<strong>加到主畫面</strong>」或「<strong>安裝應用程式</strong>」。';
-      }
-    })();
+    async function apiGet(paramsObj) {
+      const qs = new URLSearchParams(paramsObj).toString();
+      const resp = await fetch(`${GAS_API_URL}?${qs}`, { method: 'GET' });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    }
+
+    async function apiPost(payload) {
+      const resp = await fetch(GAS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    }
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -415,7 +420,7 @@
     }
 
     function savePrefs() {
-      localStorage.setItem('rdu_pref_v7', JSON.stringify({
+      localStorage.setItem('rdu_pwa_pref_v1', JSON.stringify({
         channel: document.getElementById('selChannel').value,
         area: document.getElementById('selArea').value,
         subArea: document.getElementById('selSubArea').value,
@@ -425,7 +430,7 @@
 
     function getPrefs() {
       try {
-        return JSON.parse(localStorage.getItem('rdu_pref_v7') || '{}');
+        return JSON.parse(localStorage.getItem('rdu_pwa_pref_v1') || '{}');
       } catch (e) {
         return {};
       }
@@ -466,21 +471,21 @@
       });
     }
 
-    function onChannelChange(isInitial = false) {
+    async function onChannelChange(isInitial = false) {
       const sheet = document.getElementById('selChannel').value;
       const pref = isInitial ? getPrefs() : {};
       document.getElementById('lblCount').textContent = '讀取篩選條件中...';
 
-      google.script.run
-        .withSuccessHandler(res => {
-          if (!res.ok) return showToast(res.message || '讀取失敗');
-          fillSelect('selArea', res.areas, '全部大區', pref.area || '');
-          fillSelect('selSubArea', res.subAreas, '全部小區', pref.subArea || '');
-          fillSelect('selMd', res.mds, '全部專員', pref.md || '');
-          loadStores(false, true);
-        })
-        .withFailureHandler(err => showToast('錯誤：' + err.message))
-        .getFilterOptions(sheet, false);
+      try {
+        const res = await apiGet({ action: 'filters', sheet, bust: '0' });
+        if (!res.ok) return showToast(res.message || '讀取失敗');
+        fillSelect('selArea', res.areas || [], '全部大區', pref.area || '');
+        fillSelect('selSubArea', res.subAreas || [], '全部小區', pref.subArea || '');
+        fillSelect('selMd', res.mds || [], '全部專員', pref.md || '');
+        await loadStores(false, true);
+      } catch (err) {
+        showToast('錯誤：' + err.message);
+      }
     }
 
     function onLocalFilterChange() {
@@ -495,22 +500,28 @@
       loadStores(shouldBust, true);
     }
 
-    function loadStores(bustCache, resetLocalFilters) {
+    async function loadStores(bustCache, resetLocalFilters) {
       savePrefs();
       const sheet = document.getElementById('selChannel').value;
-
       if (resetLocalFilters) {
         document.getElementById('lblCount').textContent = '查詢店家清單中...';
       }
 
-      google.script.run
-        .withSuccessHandler(res => {
-          if (!res.ok) return showToast(res.message || '查詢失敗');
-          allStores = res.stores || [];
-          renderStores();
-        })
-        .withFailureHandler(err => showToast('錯誤：' + err.message))
-        .getStoresLite(sheet, '', '', '', Boolean(bustCache));
+      try {
+        const res = await apiGet({
+          action: 'stores',
+          sheet,
+          area: '',
+          subArea: '',
+          md: '',
+          bust: bustCache ? '1' : '0'
+        });
+        if (!res.ok) return showToast(res.message || '查詢失敗');
+        allStores = res.stores || [];
+        renderStores();
+      } catch (err) {
+        showToast('錯誤：' + err.message);
+      }
     }
 
     function setStatusFilter(mode) {
@@ -620,24 +631,22 @@
       });
     }
 
-    function openEditor(sheetName, mcsCode) {
+    async function openEditor(sheetName, mcsCode) {
       document.getElementById('edTitle').textContent = `${sheetName}｜${mcsCode}`;
       document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
       document.getElementById('editorModal').style.display = 'block';
 
-      google.script.run
-        .withSuccessHandler(res => {
-          if (!res.ok || !res.store) {
-            showToast(res.message || '載入失敗');
-            return closeEditor();
-          }
-          renderEditorForm(res.store);
-        })
-        .withFailureHandler(err => {
-          showToast('載入錯誤：' + err.message);
-          closeEditor();
-        })
-        .getStoreDetail(sheetName, mcsCode, false);
+      try {
+        const res = await apiGet({ action: 'detail', sheet: sheetName, mcsCode, bust: '0' });
+        if (!res.ok || !res.store) {
+          showToast(res.message || '載入失敗');
+          return closeEditor();
+        }
+        renderEditorForm(res.store);
+      } catch (err) {
+        showToast('載入錯誤：' + err.message);
+        closeEditor();
+      }
     }
 
     function isAbnormalFieldFrontend(val) {
@@ -663,10 +672,7 @@
     function getItemColorMode(it) {
       const targetNum = parseNumOrNull(it.target);
       if (targetNum === null || targetNum <= 0) return 'red';
-
-      if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) {
-        return 'red';
-      }
+      if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
 
       const arrStr = String(it.arrival ?? '').trim();
       const rmsStr = String(it.rms ?? '').trim();
@@ -674,18 +680,9 @@
       const rmsNum = parseNumOrNull(rmsStr);
 
       const arrivalMatchesTarget = (arrStr !== '' && arrNum !== null && arrNum === targetNum);
-      if (!arrivalMatchesTarget) {
-        return 'red';
-      }
-
-      if (rmsStr !== '' && rmsNum !== null && rmsNum === targetNum) {
-        return 'green';
-      }
-
-      if (rmsStr === '' || (rmsNum !== null && rmsNum === 0)) {
-        return 'blue';
-      }
-
+      if (!arrivalMatchesTarget) return 'red';
+      if (rmsStr !== '' && rmsNum !== null && rmsNum === targetNum) return 'green';
+      if (rmsStr === '' || (rmsNum !== null && rmsNum === 0)) return 'blue';
       return 'red';
     }
 
@@ -699,11 +696,7 @@
       currentStore = JSON.parse(JSON.stringify(st));
       currentStore.items = (currentStore.items || [])
         .filter(it => Number(it.target) > 0)
-        .sort((a, b) => {
-          const pa = colorPriority(getItemColorMode(a));
-          const pb = colorPriority(getItemColorMode(b));
-          return pa - pb;
-        });
+        .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
 
       document.getElementById('edTitle').textContent = `${currentStore.sheet}｜${currentStore.storeName || currentStore.mcsCode}`;
       const body = document.getElementById('edBody');
@@ -783,7 +776,7 @@
       currentStore = null;
     }
 
-    function submitUpdate() {
+    async function submitUpdate() {
       if (!currentStore) return;
       const btn = document.getElementById('btnSave');
       btn.disabled = true;
@@ -804,27 +797,25 @@
         rmsError: document.getElementById('edRmsErr').value
       };
 
-      google.script.run
-        .withSuccessHandler(res => {
-          btn.disabled = false;
-          btn.textContent = '儲存並同步至總表';
-          if (!res.ok) return showToast(res.message || '寫入失敗');
+      try {
+        const res = await apiPost(payload);
+        btn.disabled = false;
+        btn.textContent = '儲存並同步至總表';
+        if (!res.ok) return showToast(res.message || '寫入失敗');
 
-          const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
-          if (targetIdx !== -1 && res.status) {
-            allStores[targetIdx].status = res.status;
-          }
+        const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+        if (targetIdx !== -1 && res.status) {
+          allStores[targetIdx].status = res.status;
+        }
 
-          showToast(res.message || '已同步');
-          closeEditor();
-          renderStores();
-        })
-        .withFailureHandler(err => {
-          btn.disabled = false;
-          btn.textContent = '儲存並同步至總表';
-          showToast('寫入錯誤：' + err.message);
-        })
-        .saveStoreUpdateFast(payload);
+        showToast(res.message || '已同步');
+        closeEditor();
+        renderStores();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = '儲存並同步至總表';
+        showToast('寫入錯誤：' + err.message);
+      }
     }
 
     function escapeHtml(s) {
