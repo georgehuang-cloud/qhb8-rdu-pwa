@@ -358,10 +358,8 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    // 共用原本的 GAS 網址，不需另外發布第二支 /exec
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
 
-    // spreadsheetId 可直接填「試算表 ID」或「整段 Google 試算表網頁連結」
     const REPORTS = [
       {
         value: 'DEFAULT',
@@ -394,8 +392,8 @@
     let currentStore = null;
     let lastBustTime = 0;
     let deferredPrompt = null;
+    let activeLoadToken = 0;
 
-    // Service Worker 自動更新邏輯
     (function initServiceWorkerAutoUpdate() {
       if (!('serviceWorker' in navigator)) return;
 
@@ -467,6 +465,21 @@
       return REPORTS.find(r => r.value === val) || REPORTS[0];
     }
 
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: controller.signal });
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          throw new Error('連線逾時，請稍後再試或先選單一通路');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     async function apiGet(paramsObj) {
       const rep = getCurrentReport();
       const qs = new URLSearchParams({
@@ -474,14 +487,14 @@
         spreadsheetId: rep.spreadsheetId || '',
         ...paramsObj
       }).toString();
-      const resp = await fetch(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' });
+      const resp = await fetchWithTimeout(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return resp.json();
     }
 
     async function apiPost(payload) {
       const rep = getCurrentReport();
-      const resp = await fetch(SHARED_GAS_URL, {
+      const resp = await fetchWithTimeout(SHARED_GAS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -499,7 +512,7 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2600);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
     }
 
     function savePrefs() {
@@ -520,38 +533,6 @@
       }
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-      const selRep = document.getElementById('selReport');
-      REPORTS.forEach(r => {
-        const opt = document.createElement('option');
-        opt.value = r.value;
-        opt.textContent = r.label;
-        selRep.appendChild(opt);
-      });
-
-      const selCh = document.getElementById('selChannel');
-      CHANNELS.forEach(c => {
-        const opt = document.createElement('option');
-        opt.value = c.value;
-        opt.textContent = c.label;
-        selCh.appendChild(opt);
-      });
-
-      const pref = getPrefs();
-      if (pref.report && REPORTS.some(r => r.value === pref.report)) {
-        selRep.value = pref.report;
-      } else {
-        selRep.value = REPORTS[0].value;
-      }
-
-      if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
-        selCh.value = pref.channel;
-      } else {
-        selCh.value = 'ALL';
-      }
-      onChannelChange(true);
-    });
-
     function fillSelect(id, list, firstLabel, selectedVal) {
       const sel = document.getElementById(id);
       sel.innerHTML = '';
@@ -560,7 +541,7 @@
       opt0.textContent = firstLabel;
       sel.appendChild(opt0);
 
-      list.forEach(v => {
+      (list || []).forEach(v => {
         const op = document.createElement('option');
         op.value = v;
         op.textContent = v;
@@ -570,25 +551,35 @@
     }
 
     async function onReportChange() {
-      savePrefs();
+      const token = ++activeLoadToken;
       allStores = [];
+      statusFilter = 'ALL';
+      document.getElementById('txtSearch').value = '';
       document.getElementById('storeList').innerHTML = '';
-      await onChannelChange(false);
+      fillSelect('selArea', [], '全部大區', '');
+      fillSelect('selSubArea', [], '全部小區', '');
+      fillSelect('selMd', [], '全部專員', '');
+      savePrefs();
+      await onChannelChange(false, token);
     }
 
-    async function onChannelChange(isInitial = false) {
+    async function onChannelChange(isInitial = false, forcedToken = null) {
+      const token = forcedToken || ++activeLoadToken;
       const sheet = document.getElementById('selChannel').value;
       const pref = isInitial ? getPrefs() : {};
       document.getElementById('lblCount').textContent = '讀取篩選條件中...';
 
       try {
         const res = await apiGet({ action: 'filters', sheet, bust: '0' });
+        if (token !== activeLoadToken) return;
         if (!res.ok) return showToast(res.message || '讀取失敗');
         fillSelect('selArea', res.areas || [], '全部大區', pref.area || '');
         fillSelect('selSubArea', res.subAreas || [], '全部小區', pref.subArea || '');
         fillSelect('selMd', res.mds || [], '全部專員', pref.md || '');
-        await loadStores(false, true);
+        await loadStores(false, true, token);
       } catch (err) {
+        if (token !== activeLoadToken) return;
+        document.getElementById('lblCount').textContent = '載入失敗，請按重新整理';
         showToast('錯誤：' + err.message);
       }
     }
@@ -605,7 +596,8 @@
       loadStores(shouldBust, true);
     }
 
-    async function loadStores(bustCache, resetLocalFilters) {
+    async function loadStores(bustCache, resetLocalFilters, forcedToken = null) {
+      const token = forcedToken || ++activeLoadToken;
       savePrefs();
       const sheet = document.getElementById('selChannel').value;
       if (resetLocalFilters) {
@@ -621,10 +613,13 @@
           md: '',
           bust: bustCache ? '1' : '0'
         });
+        if (token !== activeLoadToken) return;
         if (!res.ok) return showToast(res.message || '查詢失敗');
         allStores = res.stores || [];
         renderStores();
       } catch (err) {
+        if (token !== activeLoadToken) return;
+        document.getElementById('lblCount').textContent = '查詢失敗，請按重新整理';
         showToast('錯誤：' + err.message);
       }
     }
@@ -932,6 +927,38 @@
     function escapeAttr(s) {
       return escapeHtml(s);
     }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const selRep = document.getElementById('selReport');
+      REPORTS.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.value;
+        opt.textContent = r.label;
+        selRep.appendChild(opt);
+      });
+
+      const selCh = document.getElementById('selChannel');
+      CHANNELS.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.value;
+        opt.textContent = c.label;
+        selCh.appendChild(opt);
+      });
+
+      const pref = getPrefs();
+      if (pref.report && REPORTS.some(r => r.value === pref.report)) {
+        selRep.value = pref.report;
+      } else {
+        selRep.value = REPORTS[0].value;
+      }
+
+      if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
+        selCh.value = pref.channel;
+      } else {
+        selCh.value = 'ALL';
+      }
+      onChannelChange(true);
+    });
   </script>
 </body>
 </html>
