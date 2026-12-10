@@ -448,18 +448,35 @@
       white-space: nowrap;
     }
     .stats-table th {
-      background: #f3f4f6;
+      background: #c5e0b3;
       font-size: 12px;
+    }
+    .stats-table th.stats-date-cell {
+      background: #ffffff;
+      color: #ff0000;
+      font-weight: 700;
     }
     .stats-table td:first-child, .stats-table th:first-child {
       text-align: left;
     }
     .stats-table tr.total-row td {
       font-weight: 700;
-      background: #fef3c7;
+      background: #ffd965;
     }
-    .pct-blue { color: #0070c0; font-weight: 700; }
-    .pct-red { color: #dc2626; font-weight: 700; }
+    .stats-table td.pale {
+      background: #fef2cb;
+    }
+    .stats-table tr.nodata-row td {
+      background: #d9d9d9;
+    }
+    .stats-table tr.stats-bar-row td {
+      background: #000000;
+      color: #ffffff;
+      font-weight: 700;
+      border-color: #000000;
+    }
+    .pct-blue { color: #4a86e8; font-weight: 700; }
+    .pct-red { color: #ff0000; font-weight: 700; }
     .stats-scroll { overflow-x: auto; margin-bottom: 14px; }
     .stats-model-tab.active { box-shadow: 0 0 0 2px #1a56db; }
     .toast {
@@ -606,10 +623,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v29 副標按鈕版';
+    const APP_BUILD = 'v31 表格格式＋自動更新版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v31_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v31_';
+    const LS_STORES_PREFIX = 'rdu_stores_v33_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v33_';
 
     const REPORTS = [
       {
@@ -2209,6 +2226,9 @@
 
     // ---------- 機型統計 ----------
     let statsData = null;
+    let statsLastUpdatedText = '';
+    let statsAutoTimer = null;
+    const STATS_AUTO_MS = 10000;
     let statsModel = '';
     let statsUnarrivedChannel = 'ALL';
     let statsUnarrivedHideDetails = false;
@@ -2217,10 +2237,31 @@
 
     function openStatsDom() {
       document.getElementById('statsModal').style.display = 'block';
+      startStatsAutoUpdate();
     }
 
     function closeStatsDom() {
       document.getElementById('statsModal').style.display = 'none';
+      stopStatsAutoUpdate();
+    }
+
+    // 統計表及摘要每 10 秒自動更新（統計頁開著時才跑）；
+    // 手動「重新整理」與「更新摘要」仍可隨時按。
+    function startStatsAutoUpdate() {
+      stopStatsAutoUpdate();
+      statsAutoTimer = setInterval(() => {
+        const modal = document.getElementById('statsModal');
+        if (!modal || modal.style.display !== 'block') return;
+        if (document.visibilityState !== 'visible') return;
+        if (statsLoading) return;
+        const ae = document.activeElement;
+        if (ae && ae.id === 'selStatsUnarrivedChannel') return;
+        loadModelStats(true);
+      }, STATS_AUTO_MS);
+    }
+
+    function stopStatsAutoUpdate() {
+      if (statsAutoTimer) { clearInterval(statsAutoTimer); statsAutoTimer = null; }
     }
 
     function openStats() {
@@ -2264,6 +2305,7 @@
         const res = await apiGet({ action: 'stats', bust: bust ? '1' : '0' }, { timeoutMs: 60000 });
         if (!res || !res.ok || !Array.isArray(res.models)) throw new Error('統計資料讀取失敗');
         statsData = res;
+        statsLastUpdatedText = '已更新 ' + taipeiTimeString();
         if (!statsModel || !res.models.some(m => m.model === statsModel)) {
           statsModel = res.models.length ? res.models[0].model : '';
         }
@@ -2388,29 +2430,47 @@
       return (v === null || v === undefined) ? '—' : v;
     }
 
+    // 統計表照產出圖片的格式：黑底列（群組名置中於第一欄上方、機型置中於
+    // 「實現目標」的「目標」上方、等級置中於等級欄上方）、表頭第一格白底紅字日期、
+    // 其餘表頭淺綠底黑字、coverage／到貨數／RMS數欄淡黃、總計列黃底、無資料列灰底、
+    // 上展率等百分比未滿 100% 紅字、100% 藍字。
     function renderStatsTable(group) {
-      const rowsHtml = group.rows.map(r => `
-        <tr class="${r.channel === '總計' ? 'total-row' : ''}">
+      const tp = taipeiTodayParts();
+      const dateShort = tp.m + '/' + tp.d;
+      const rowsHtml = group.rows.map(r => {
+        const isTotal = r.channel === '總計';
+        const noData = !isTotal && r.stores <= 0;
+        return `
+        <tr class="${isTotal ? 'total-row' : ''}${noData ? ' nodata-row' : ''}">
           <td>${escapeHtml(r.channel)}</td>
           <td>${r.stores > 0 ? r.stores : '—'}</td>
           <td>${r.stores > 0 ? r.arrivedStores : '—'}</td>
-          <td class="${statsPctClass(r.coverage)}">${formatStatsPct(r.coverage)}</td>
+          <td class="pale ${statsPctClass(r.coverage)}">${formatStatsPct(r.coverage)}</td>
           <td>${r.target > 0 ? r.target : '—'}</td>
-          <td>${r.target > 0 ? r.arrival : '—'}</td>
+          <td class="pale">${r.target > 0 ? r.arrival : '—'}</td>
           <td class="${statsPctClass(r.rate)}">${formatStatsPct(r.rate)}</td>
-          <td>${r.target > 0 ? r.rms : '—'}</td>
+          <td class="pale">${r.target > 0 ? r.rms : '—'}</td>
           <td class="${statsPctClass(r.rmsRate)}">${formatStatsPct(r.rmsRate)}</td>
           <td>${gradeVal(r.grades, 'a')}</td>
           <td>${gradeVal(r.grades, 'b')}</td>
           <td>${gradeVal(r.grades, 'c')}</td>
           <td>${gradeVal(r.grades, 'd')}</td>
           <td>${gradeVal(r.grades, 'ttl')}</td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
       return `
-        <div style="font-weight:700; font-size:14px; margin: 12px 0 6px;">${escapeHtml(group.name)}</div>
         <div class="stats-scroll">
           <table class="stats-table">
-            <thead><tr><th>通路</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th><th>A</th><th>B</th><th>C</th><th>D</th><th>TTL</th></tr></thead>
+            <thead>
+              <tr class="stats-bar-row">
+                <td style="text-align:center;">${escapeHtml(group.name)}</td>
+                <td colspan="3"></td>
+                <td style="text-align:center; padding:6px 4px 6px 28px;">${escapeHtml(statsModel)}</td>
+                <td colspan="4"></td>
+                <td colspan="5" style="text-align:center;">等級</td>
+              </tr>
+              <tr><th class="stats-date-cell">${escapeHtml(dateShort)}</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th><th>A</th><th>B</th><th>C</th><th>D</th><th>TTL</th></tr>
+            </thead>
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>`;
@@ -2419,6 +2479,8 @@
     function renderStats() {
       const body = document.getElementById('statsBody');
       if (!body || !statsData) return;
+      const modal = document.getElementById('statsModal');
+      const keepScroll = modal ? modal.scrollTop : 0;
       const model = statsData.models.find(m => m.model === statsModel) || statsData.models[0];
       if (!model) {
         body.innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">目前沒有可統計的機型</div>';
@@ -2451,6 +2513,7 @@
           </div>
           <div style="font-size:12px; color:#6b7280; margin-top:4px;">可直接貼到 WhatsApp</div>
           <pre id="statsSummaryText" style="white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:14px; line-height:1.6; margin:10px 0 0;">${escapeHtml(summaryText)}</pre>
+          ${statsLastUpdatedText ? `<div style="font-size:12px; color:#6b7280; margin-top:8px;">${escapeHtml(statsLastUpdatedText)}</div>` : ''}
         </div>
         <div class="panel">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
@@ -2465,6 +2528,7 @@
           <div id="statsUnarrivedList" style="margin-top:10px;"></div>
         </div>`;
       renderStatsUnarrived();
+      if (modal) modal.scrollTop = keepScroll;
     }
 
     async function renderStatsUnarrived() {
@@ -2503,6 +2567,15 @@
       } catch (e) { /* 退回本機時間 */ }
       const now = new Date();
       return { m: String(now.getMonth() + 1), d: String(now.getDate()), wd: ['日', '一', '二', '三', '四', '五', '六'][now.getDay()] };
+    }
+
+    // 台北時區當下時間，格式 HH:MM:SS，用於「已更新」顯示。
+    function taipeiTimeString() {
+      try {
+        return new Date().toLocaleTimeString('zh-TW', { hour12: false, timeZone: 'Asia/Taipei' });
+      } catch (e) {
+        return new Date().toLocaleTimeString('zh-TW', { hour12: false });
+      }
     }
 
     // 圖片顏色（依範例圖實測）：機型藍 #4a86e8、百分比紅 #ff0000、
@@ -2802,8 +2875,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v29') {
-          showToast('後端尚未更新至 v29，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v31') {
+          showToast('後端尚未更新至 v31，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
