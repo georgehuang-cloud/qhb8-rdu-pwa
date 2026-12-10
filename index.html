@@ -1273,6 +1273,60 @@
       return 3;
     }
 
+    function estimateLocalStoreStatus(items, rmsError) {
+      const list = Array.isArray(items) ? items : [];
+      const errStr = String(rmsError || '').trim();
+      if (errStr) return '異常';
+
+      let hasPositiveTarget = false;
+      for (let i = 0; i < list.length; i++) {
+        const t = parseNumOrNull(list[i].target);
+        if (t !== null && t > 0) {
+          hasPositiveTarget = true;
+          break;
+        }
+      }
+
+      if (!hasPositiveTarget) {
+        for (let i = 0; i < list.length; i++) {
+          if (hasAnyZeroTargetFilledFrontend(list[i].arrival) || hasAnyZeroTargetFilledFrontend(list[i].rms)) {
+            return '異常';
+          }
+        }
+        return '無目標數';
+      }
+
+      let anyArr = false;
+      let anyRms = false;
+      let allArrZero = true;
+      let allArrDone = true;
+      let allRmsDone = true;
+
+      for (let i = 0; i < list.length; i++) {
+        const t = parseNumOrNull(list[i].target);
+        if (t === null || t <= 0) continue;
+        if (isAbnormalFieldFrontend(list[i].arrival) || isAbnormalFieldFrontend(list[i].rms)) {
+          return '異常';
+        }
+        const aNum = parseNumOrNull(list[i].arrival);
+        const rNum = parseNumOrNull(list[i].rms);
+        if (aNum !== null) {
+          anyArr = true;
+          if (aNum !== 0) allArrZero = false;
+        } else {
+          allArrDone = false;
+        }
+        if (rNum !== null) anyRms = true;
+        if (aNum === null || aNum !== t) allArrDone = false;
+        if (rNum === null || rNum !== t) allArrDone = false;
+      }
+
+      if (allArrDone) return allRmsDone ? '開通完成' : '到貨完成';
+      if (anyArr && allArrZero) return '未到貨';
+      if (anyArr || anyRms) return '未完成';
+      return '未回報';
+    }
+
     function renderEditorForm(st) {
       const rep = getCurrentReport();
       currentStore = JSON.parse(JSON.stringify(st));
@@ -1426,15 +1480,22 @@
       isSaving = true;
 
       const btn = document.getElementById('btnSave');
-      btn.disabled = true;
-      btn.textContent = '同步寫入中...';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '同步寫入中...';
+      }
 
       const inputs = document.querySelectorAll('#edBody input[data-idx]');
       inputs.forEach(inp => {
         const idx = Number(inp.getAttribute('data-idx'));
         const field = inp.getAttribute('data-field');
-        currentStore.items[idx][field] = inp.value;
+        if (currentStore.items[idx]) {
+          currentStore.items[idx][field] = inp.value;
+        }
       });
+
+      const noteVal = document.getElementById('edNote')?.value ?? '';
+      const rmsErrVal = document.getElementById('edRmsErr')?.value ?? '';
 
       const compactItems = currentStore.items.map(x => {
         const itemObj = {
@@ -1452,38 +1513,63 @@
         sheet: currentStore.sheet,
         mcsCode: currentStore.mcsCode,
         items: compactItems,
-        note: document.getElementById('edNote').value,
-        rmsError: document.getElementById('edRmsErr').value
+        note: noteVal,
+        rmsError: rmsErrVal
       };
+
+      const rep = getCurrentReport();
+      const cacheKey = getDetailCacheKey(currentStore.sheet, currentStore.mcsCode);
+      const prevDetail = storeDetailCache.get(cacheKey);
+      const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+      const prevStoreSummary = targetIdx !== -1 ? Object.assign({}, allStores[targetIdx]) : null;
+
+      const optimisticStatus = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
+      const optimisticDetail = Object.assign({}, currentStore, {
+        status: optimisticStatus,
+        note: noteVal,
+        rmsError: rmsErrVal
+      });
+      storeDetailCache.set(cacheKey, optimisticDetail);
+
+      if (targetIdx !== -1) {
+        allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: optimisticStatus });
+        reportStoresCache.set(rep.value, allStores);
+      }
+
+      closeEditor();
+      renderStores();
+      showToast('已送出，背景同步至試算表中...');
 
       try {
         const res = await apiPost(payload);
         isSaving = false;
-        btn.disabled = false;
-        btn.textContent = isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表';
-        if (!res.ok) return showToast(res.message || '寫入失敗');
-
-        const rep = getCurrentReport();
-        const cacheKey = getDetailCacheKey(currentStore.sheet, currentStore.mcsCode);
-        if (res.store) {
-          storeDetailCache.set(cacheKey, res.store);
-        } else {
-          storeDetailCache.delete(cacheKey);
+        if (!res.ok) {
+          if (prevDetail) storeDetailCache.set(cacheKey, prevDetail);
+          if (prevStoreSummary && targetIdx !== -1) {
+            allStores[targetIdx] = prevStoreSummary;
+            reportStoresCache.set(rep.value, allStores);
+            renderStores();
+          }
+          return showToast(res.message || '寫入失敗，已還原顯示');
         }
 
-        const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+        if (res.store) {
+          storeDetailCache.set(cacheKey, res.store);
+        }
         if (targetIdx !== -1 && res.status) {
           allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
           reportStoresCache.set(rep.value, allStores);
+          renderStores();
         }
-
         showToast(res.message || '已同步');
-        closeEditor();
-        renderStores();
       } catch (err) {
         isSaving = false;
-        btn.disabled = false;
-        btn.textContent = isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表';
+        if (prevDetail) storeDetailCache.set(cacheKey, prevDetail);
+        if (prevStoreSummary && targetIdx !== -1) {
+          allStores[targetIdx] = prevStoreSummary;
+          reportStoresCache.set(rep.value, allStores);
+          renderStores();
+        }
         showToast('寫入錯誤：' + err.message);
       }
     }
