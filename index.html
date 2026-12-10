@@ -552,7 +552,7 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v6 無目標異常顯示版';
+    const APP_BUILD = 'v7 無目標須空白版';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -1552,13 +1552,10 @@
     }
 
     function hasAnyZeroTargetFilledFrontend(val) {
-      if (val === null || val === undefined || val === '') return false;
-      if (typeof val === 'number') return isFinite(val) && val > 0;
-      const s = String(val).trim();
-      if (s === '') return false;
-      if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
-      const n = Number(s);
-      return !isNaN(n) && n > 0;
+      // 無目標數的到貨／RMS開通必須完全空白；
+      // 只要有任何內容（包含 0、數字、文字、全形字）都視為異常。
+      if (val === null || val === undefined) return false;
+      return String(val).trim() !== '';
     }
 
     function getItemColorMode(it) {
@@ -2065,8 +2062,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v6') {
-          showToast('後端尚未更新至 v6，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v7') {
+          showToast('後端尚未更新至 v7，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
