@@ -552,10 +552,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v8 無目標0異常版';
+    const APP_BUILD = 'v9 公式顯示修正版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v13_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v13_';
+    const LS_STORES_PREFIX = 'rdu_stores_v14_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v14_';
 
     const REPORTS = [
       {
@@ -977,7 +977,7 @@
           admin: adminFlag ? '1' : '0',
           ...payload
         })
-      }, 20000, 0);
+      }, 45000, 0);
     }
 
     function showToast(msg) {
@@ -1670,6 +1670,13 @@
           });
       }
 
+      currentStore.status = estimateLocalStoreStatus(rawAllItems, currentStore.rmsError);
+      const listIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+      if (listIdx !== -1 && allStores[listIdx].status !== currentStore.status) {
+        allStores[listIdx] = Object.assign({}, allStores[listIdx], { status: currentStore.status });
+        saveReportStoresToCache(getCurrentReport().value, allStores);
+        renderStores();
+      }
       document.getElementById('edTitle').textContent = `${currentStore.sheet}｜${currentStore.storeName || currentStore.mcsCode}`;
       const body = document.getElementById('edBody');
 
@@ -2062,8 +2069,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v8') {
-          showToast('後端尚未更新至 v8，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v9') {
+          showToast('後端尚未更新至 v9，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
