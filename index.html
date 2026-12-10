@@ -595,10 +595,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v19 coverage整數版';
+    const APP_BUILD = 'v22 統計產出圖片版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v21_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v21_';
+    const LS_STORES_PREFIX = 'rdu_stores_v24_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v24_';
 
     const REPORTS = [
       {
@@ -2189,18 +2189,13 @@
       }
     }
 
+    // 百分比統一顯示標準（coverage、上展率、RMS率皆同）：
+    // 取整數四捨五入；0% < x < 1% 顯示 1%，99% < x < 100% 顯示 99.5%。
     function formatStatsPct(v) {
       if (v === null || v === undefined || !isFinite(v)) return '—';
-      const pct = Math.round(v * 1000) / 10;
-      return String(pct).replace(/\.0$/, '') + '%';
-    }
-
-    function formatCoveragePct(v) {
-      if (v === null || v === undefined || !isFinite(v)) return '—';
       if (v <= 0) return '0%';
-      if (v >= 1) return '100%';
+      if (v > 0.99 && v < 1) return '99.5%';
       if (v < 0.01) return '1%';
-      if (v > 0.99) return '99.5%';
       return Math.round(v * 100) + '%';
     }
 
@@ -2242,24 +2237,35 @@
       renderStatsUnarrived();
     }
 
+    function gradeVal(grades, key) {
+      if (!grades) return '—';
+      const v = grades[key];
+      return (v === null || v === undefined) ? '—' : v;
+    }
+
     function renderStatsTable(group) {
       const rowsHtml = group.rows.map(r => `
         <tr class="${r.channel === '總計' ? 'total-row' : ''}">
           <td>${escapeHtml(r.channel)}</td>
           <td>${r.stores > 0 ? r.stores : '—'}</td>
           <td>${r.stores > 0 ? r.arrivedStores : '—'}</td>
-          <td class="${statsPctClass(r.coverage)}">${formatCoveragePct(r.coverage)}</td>
+          <td class="${statsPctClass(r.coverage)}">${formatStatsPct(r.coverage)}</td>
           <td>${r.target > 0 ? r.target : '—'}</td>
           <td>${r.target > 0 ? r.arrival : '—'}</td>
           <td class="${statsPctClass(r.rate)}">${formatStatsPct(r.rate)}</td>
           <td>${r.target > 0 ? r.rms : '—'}</td>
           <td class="${statsPctClass(r.rmsRate)}">${formatStatsPct(r.rmsRate)}</td>
+          <td>${gradeVal(r.grades, 'a')}</td>
+          <td>${gradeVal(r.grades, 'b')}</td>
+          <td>${gradeVal(r.grades, 'c')}</td>
+          <td>${gradeVal(r.grades, 'd')}</td>
+          <td>${gradeVal(r.grades, 'ttl')}</td>
         </tr>`).join('');
       return `
         <div style="font-weight:700; font-size:14px; margin: 12px 0 6px;">${escapeHtml(group.name)}</div>
         <div class="stats-scroll">
           <table class="stats-table">
-            <thead><tr><th>通路</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th></tr></thead>
+            <thead><tr><th>通路</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th><th>A</th><th>B</th><th>C</th><th>D</th><th>TTL</th></tr></thead>
             <tbody>${rowsHtml}</tbody>
           </table>
         </div>`;
@@ -2280,8 +2286,12 @@
         <div class="panel">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
             <div style="font-weight:700;">${escapeHtml(model.model)} RDU 到貨／上展進度回報</div>
-            <button class="btn-tool" type="button" onclick="loadModelStats(true)">重新整理</button>
+            <div style="display:flex; gap:6px;">
+              <button class="btn-tool" type="button" onclick="exportStatsImage()" style="background:#16a34a; color:#fff; border-color:#16a34a;">產出圖片</button>
+              <button class="btn-tool" type="button" onclick="loadModelStats(true)">重新整理</button>
+            </div>
           </div>
+          <div style="font-size:12px; color:#6b7280; margin-top:4px;">資料來源：${statsData.source === 'summary' ? 'Summary 表' : '通路表即時彙整'}（未到貨名單仍以通路表旗標為準）</div>
           <div class="filter-actions">${tabsHtml}</div>
           ${model.groups.map(g => renderStatsTable(g)).join('')}
         </div>
@@ -2322,6 +2332,191 @@
         ${g.stores.map(s => `<div style="font-size:14px; padding:4px 0; border-bottom:1px solid #f3f4f6;">${escapeHtml(s.storeName || s.mcsCode)} <span style="color:#6b7280; font-size:12px;">${escapeHtml(s.mcsCode)}｜${escapeHtml(s.md || '')}｜目標 ${s.target}</span></div>`).join('')}`).join('');
     }
 
+    // ---------- 統計圖片產出 ----------
+    // 依台北時區（GMT+08:00）取當日日期，格式 M/D（週），例如 12/11（五）。
+    function taipeiTodayParts() {
+      try {
+        const parts = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', weekday: 'short' }).formatToParts(new Date());
+        let m = '', d = '', wd = '';
+        parts.forEach(p => { if (p.type === 'month') m = p.value; if (p.type === 'day') d = p.value; if (p.type === 'weekday') wd = p.value.slice(-1); });
+        if (m && d && wd) return { m, d, wd };
+      } catch (e) { /* 退回本機時間 */ }
+      const now = new Date();
+      return { m: String(now.getMonth() + 1), d: String(now.getDate()), wd: ['日', '一', '二', '三', '四', '五', '六'][now.getDay()] };
+    }
+
+    // 圖片百分比顏色：未滿 100% 紅字，100% 藍字，無資料黑字。
+    function statsImagePctColor(v) {
+      if (v === null || v === undefined || !isFinite(v)) return '#000000';
+      return Math.abs(v - 1) < 1e-9 ? '#0000ff' : '#ff0000';
+    }
+
+    function statsImageCellText(r, key) {
+      let t = '-';
+      if (key === 'stores') t = (r.stores > 0) ? String(r.stores) : '-';
+      else if (key === 'arrived') t = (r.stores > 0) ? String(r.arrivedStores) : '-';
+      else if (key === 'coverage') t = formatStatsPct(r.coverage).replace('—', '-');
+      else if (key === 'target') t = (r.target > 0) ? String(r.target) : '-';
+      else if (key === 'arrival') t = (r.target > 0) ? String(r.arrival) : '-';
+      else if (key === 'rate') t = formatStatsPct(r.rate).replace('—', '-');
+      else if (key === 'rms') t = (r.target > 0) ? String(r.rms) : '-';
+      else if (key === 'rmsRate') t = formatStatsPct(r.rmsRate).replace('—', '-');
+      return t;
+    }
+
+    function drawRichLine(ctx, segments, x, y) {
+      ctx.textBaseline = 'middle';
+      let cx = x;
+      segments.forEach(seg => {
+        ctx.font = seg.font;
+        ctx.fillStyle = seg.color;
+        ctx.fillText(seg.t, cx, y);
+        cx += ctx.measureText(seg.t).width;
+      });
+    }
+
+    function drawStatsImageBlock(ctx, y, modelName, dateStr, dateShort, group, isFirst, padX, colWidths, rowH, headerH, titleH, subH) {
+      const fontTitle = 'bold 20px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const fontSub = 'bold 15px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const fontHead = 'bold 13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const fontCell = '13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const fontCellBold = 'bold 13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const totalW = colWidths.reduce((a, b) => a + b, 0);
+
+      // 標題列：第一個區塊帶紅色日期，其餘只有藍色標題。
+      const titleSegs = isFirst
+        ? [{ t: dateStr + ' ', color: '#ff0000', font: fontTitle }, { t: modelName + ' RDU到貨/上展進度回報', color: '#0000ff', font: fontTitle }]
+        : [{ t: modelName + ' RDU到貨/上展進度回報', color: '#0000ff', font: fontTitle }];
+      drawRichLine(ctx, titleSegs, padX, y + titleH / 2);
+
+      // 副標列：ALL 後接 S Shop / OPT 的上展率；S Shop / OPT 後接各通路的上展率（無資料的通路不列）。
+      const subSegs = [{ t: group.name + ':', color: '#0000ff', font: fontSub }];
+      if (group.name === 'ALL') {
+        const ss = group.rows.find(r => r.channel === 'S Shop');
+        const opt = group.rows.find(r => r.channel === 'OPT');
+        if (ss) {
+          subSegs.push({ t: ' S Shop上展率 ', color: '#000000', font: fontSub });
+          subSegs.push({ t: formatStatsPct(ss.rate), color: statsImagePctColor(ss.rate), font: fontSub });
+        }
+        if (opt) {
+          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSub });
+          subSegs.push({ t: 'OPT上展率 ', color: '#000000', font: fontSub });
+          subSegs.push({ t: formatStatsPct(opt.rate), color: statsImagePctColor(opt.rate), font: fontSub });
+        }
+      } else {
+        group.rows.filter(r => r.channel !== '總計' && r.rate !== null && r.rate !== undefined).forEach(r => {
+          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSub });
+          subSegs.push({ t: r.channel + ' ', color: '#000000', font: fontSub });
+          subSegs.push({ t: formatStatsPct(r.rate), color: statsImagePctColor(r.rate), font: fontSub });
+        });
+      }
+      drawRichLine(ctx, subSegs, padX, y + titleH + subH / 2);
+
+      // 表格。
+      const tableY = y + titleH + subH;
+      const tableH = headerH + group.rows.length * rowH;
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(padX, tableY, totalW, headerH);
+      const headers = [
+        { t: dateShort, color: '#ff0000' }, { t: '門市數', color: '#ffffff' },
+        { t: '到貨門市', color: '#ffffff' }, { t: 'coverage', color: '#ffffff' },
+        { t: '實現目標', color: '#ffffff' }, { t: '到貨數', color: '#ffffff' },
+        { t: '上展率', color: '#ffffff' }, { t: 'RMS數', color: '#ffffff' },
+        { t: 'RMS率', color: '#ffffff' }, { t: modelName, color: '#0000ff' }
+      ];
+      let cx = padX;
+      ctx.textAlign = 'center';
+      headers.forEach((h, i) => {
+        ctx.font = fontHead;
+        ctx.fillStyle = h.color;
+        ctx.fillText(h.t, cx + colWidths[i] / 2, tableY + headerH / 2);
+        cx += colWidths[i];
+      });
+      const keys = ['stores', 'arrived', 'coverage', 'target', 'arrival', 'rate', 'rms', 'rmsRate'];
+      group.rows.forEach((r, ri) => {
+        const ry = tableY + headerH + ri * rowH;
+        const isTotal = r.channel === '總計';
+        ctx.fillStyle = isTotal ? '#ffe699' : (ri % 2 === 0 ? '#ffffff' : '#fff2cc');
+        ctx.fillRect(padX, ry, totalW, rowH);
+        ctx.font = isTotal ? fontCellBold : fontCell;
+        ctx.fillStyle = '#000000';
+        ctx.fillText(r.channel, padX + colWidths[0] / 2, ry + rowH / 2);
+        let ccx = padX + colWidths[0];
+        keys.forEach((key, ki) => {
+          const v = key === 'coverage' ? r.coverage : key === 'rate' ? r.rate : key === 'rmsRate' ? r.rmsRate : null;
+          ctx.fillStyle = (key === 'coverage' || key === 'rate' || key === 'rmsRate') ? statsImagePctColor(v) : '#000000';
+          ctx.fillText(statsImageCellText(r, key), ccx + colWidths[ki + 1] / 2, ry + rowH / 2);
+          ccx += colWidths[ki + 1];
+        });
+      });
+      // 格線。
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padX + 0.5, tableY + 0.5, totalW - 1, tableH - 1);
+      ctx.beginPath();
+      let lx = padX;
+      for (let i = 0; i < colWidths.length - 1; i++) {
+        lx += colWidths[i];
+        ctx.moveTo(lx + 0.5, tableY);
+        ctx.lineTo(lx + 0.5, tableY + tableH);
+      }
+      ctx.moveTo(padX, tableY + headerH + 0.5);
+      ctx.lineTo(padX + totalW, tableY + headerH + 0.5);
+      for (let i = 1; i < group.rows.length; i++) {
+        const ly = tableY + headerH + i * rowH + 0.5;
+        ctx.moveTo(padX, ly);
+        ctx.lineTo(padX + totalW, ly);
+      }
+      ctx.stroke();
+      ctx.textAlign = 'left';
+      return tableY + tableH;
+    }
+
+    function exportStatsImage() {
+      const model = (statsData && statsData.models.find(m => m.model === statsModel)) || (statsData && statsData.models[0]);
+      if (!model || !Array.isArray(model.groups) || model.groups.length === 0) {
+        showToast('沒有可產出的統計資料');
+        return;
+      }
+      try {
+        const { m, d, wd } = taipeiTodayParts();
+        const dateStr = m + '/' + d + '(' + wd + ')';
+        const dateShort = m + '/' + d;
+        const scale = 2;
+        const W = 600, padX = 10;
+        const colWidths = [108, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 36];
+        const rowH = 26, headerH = 28, titleH = 28, subH = 24, gap = 16;
+        const blockH = model.groups.map(g => titleH + subH + headerH + g.rows.length * rowH);
+        const H = 10 + blockH.reduce((a, b) => a + b, 0) + gap * (model.groups.length - 1) + 12;
+        const canvas = document.createElement('canvas');
+        canvas.width = W * scale;
+        canvas.height = H * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        let y = 10;
+        model.groups.forEach((g, gi) => {
+          y = drawStatsImageBlock(ctx, y, model.model, dateStr, dateShort, g, gi === 0, padX, colWidths, rowH, headerH, titleH, subH);
+          y += gap;
+        });
+        canvas.toBlob(function (blob) {
+          if (!blob) { showToast('圖片產出失敗'); return; }
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = model.model + '_RDU到貨上展進度_' + m + '-' + d + '.png';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          showToast('圖片已下載');
+        }, 'image/png');
+      } catch (err) {
+        showToast('圖片產出失敗');
+      }
+    }
+
     async function submitUpdate() {
       if (!isAdminAuthenticated) {
         showToast('前台唯讀呈現，異常修正請後台登入');
@@ -2350,8 +2545,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v19') {
-          showToast('後端尚未更新至 v19，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v22') {
+          showToast('後端尚未更新至 v22，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
