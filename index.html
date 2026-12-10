@@ -595,10 +595,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v17 機型統計版';
+    const APP_BUILD = 'v18 到貨門市旗標版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v19_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v19_';
+    const LS_STORES_PREFIX = 'rdu_stores_v20_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v20_';
 
     const REPORTS = [
       {
@@ -2341,8 +2341,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v17') {
-          showToast('後端尚未更新至 v17，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v18') {
+          showToast('後端尚未更新至 v18，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
