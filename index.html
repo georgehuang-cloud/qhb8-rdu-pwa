@@ -552,7 +552,7 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v5 全形異常修正版';
+    const APP_BUILD = 'v6 無目標異常顯示版';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -1600,16 +1600,13 @@
         const t = parseNumOrNull(list[i].target);
         if (t !== null && t > 0) {
           hasPositiveTarget = true;
-          break;
+        } else if (hasAnyZeroTargetFilledFrontend(list[i].arrival) || hasAnyZeroTargetFilledFrontend(list[i].rms)) {
+          // 無目標數的機型，到貨或 RMS 只要填了數字、文字或全形字即為異常。
+          return '異常';
         }
       }
 
       if (!hasPositiveTarget) {
-        for (let i = 0; i < list.length; i++) {
-          if (hasAnyZeroTargetFilledFrontend(list[i].arrival) || hasAnyZeroTargetFilledFrontend(list[i].rms)) {
-            return '異常';
-          }
-        }
         return '無目標數';
       }
 
@@ -1662,12 +1659,18 @@
         });
       } else {
         const activeList = rawAllItems.filter(it => Number(it.target) > 0);
-        const zeroFilledList = activeList.length === 0
-          ? rawAllItems.filter(it => hasAnyZeroTargetFilledFrontend(it.arrival) || hasAnyZeroTargetFilledFrontend(it.rms))
-          : [];
-        currentStore.items = (activeList.length > 0 ? activeList : zeroFilledList)
+        const zeroFilledList = rawAllItems.filter(it =>
+          !(Number(it.target) > 0) &&
+          (hasAnyZeroTargetFilledFrontend(it.arrival) || hasAnyZeroTargetFilledFrontend(it.rms))
+        );
+        currentStore.items = zeroFilledList.concat(activeList)
           .slice()
-          .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
+          .sort((a, b) => {
+            const aZero = !(Number(a.target) > 0);
+            const bZero = !(Number(b.target) > 0);
+            if (aZero !== bZero) return aZero ? -1 : 1;
+            return colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b));
+          });
       }
 
       document.getElementById('edTitle').textContent = `${currentStore.sheet}｜${currentStore.storeName || currentStore.mcsCode}`;
@@ -1968,6 +1971,13 @@
           const latest = captureEditorSnapshot();
           if (latest && snapshotKey(latest) === snapshotKey(snapshot)) {
             editorDirty = false;
+            const beforeKeys = (currentStore.items || []).map(x => x.key).sort().join('|');
+            const afterKeys = res.store && Array.isArray(res.store.items)
+              ? res.store.items.map(x => x.key).sort().join('|')
+              : beforeKeys;
+            if (res.store && beforeKeys !== afterKeys) {
+              renderEditorForm(res.store);
+            }
             setEditorSyncStatus('已同步 ' + new Date().toLocaleTimeString('zh-TW', { hour12: false }), snapshot);
           } else {
             editorDirty = true;
@@ -2055,8 +2065,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v5') {
-          showToast('後端尚未更新至 v5，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v6') {
+          showToast('後端尚未更新至 v6，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
