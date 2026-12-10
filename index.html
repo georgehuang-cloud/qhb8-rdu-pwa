@@ -595,10 +595,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v18 到貨門市旗標版';
+    const APP_BUILD = 'v19 coverage整數版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v20_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v20_';
+    const LS_STORES_PREFIX = 'rdu_stores_v21_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v21_';
 
     const REPORTS = [
       {
@@ -2195,6 +2195,15 @@
       return String(pct).replace(/\.0$/, '') + '%';
     }
 
+    function formatCoveragePct(v) {
+      if (v === null || v === undefined || !isFinite(v)) return '—';
+      if (v <= 0) return '0%';
+      if (v >= 1) return '100%';
+      if (v < 0.01) return '1%';
+      if (v > 0.99) return '99.5%';
+      return Math.round(v * 100) + '%';
+    }
+
     function statsPctClass(v) {
       if (v === null || v === undefined || !isFinite(v)) return '';
       return Math.abs(v - 1) < 1e-9 ? 'pct-blue' : 'pct-red';
@@ -2239,7 +2248,7 @@
           <td>${escapeHtml(r.channel)}</td>
           <td>${r.stores > 0 ? r.stores : '—'}</td>
           <td>${r.stores > 0 ? r.arrivedStores : '—'}</td>
-          <td class="${statsPctClass(r.coverage)}">${formatStatsPct(r.coverage)}</td>
+          <td class="${statsPctClass(r.coverage)}">${formatCoveragePct(r.coverage)}</td>
           <td>${r.target > 0 ? r.target : '—'}</td>
           <td>${r.target > 0 ? r.arrival : '—'}</td>
           <td class="${statsPctClass(r.rate)}">${formatStatsPct(r.rate)}</td>
@@ -2341,8 +2350,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v18') {
-          showToast('後端尚未更新至 v18，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v19') {
+          showToast('後端尚未更新至 v19，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
