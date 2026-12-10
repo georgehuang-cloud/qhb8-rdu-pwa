@@ -552,7 +552,7 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v9 公式顯示修正版';
+    const APP_BUILD = 'v10 快速同步版';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v14_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v14_';
@@ -977,7 +977,7 @@
           admin: adminFlag ? '1' : '0',
           ...payload
         })
-      }, 45000, 0);
+      }, 30000, 1);
     }
 
     function showToast(msg) {
@@ -1268,7 +1268,8 @@
     }
 
     async function syncStoreStatuses() {
-      if (statusSyncInFlight || allStores.length === 0) return;
+      const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
+      if (statusSyncInFlight || allStores.length === 0 || modalOpen || isSaving) return;
       const rep = getCurrentReport();
       statusSyncInFlight = true;
       try {
@@ -1927,6 +1928,7 @@
 
       autoSaveInFlight = true;
       isSaving = true;
+      let saveSucceeded = false;
       const rep = snapshot.report;
       const prevDetail = getStoreDetailFromCache(snapshot.sheet, snapshot.mcsCode, snapshot.admin, rep.value);
       let prevStatus = null;
@@ -1992,6 +1994,7 @@
         if (!options.auto) {
           showToast(res.message || '已同步');
         }
+        saveSucceeded = true;
         return true;
       } catch (err) {
         setEditorSyncStatus('同步失敗：' + err.message + '（可按儲存重試）', snapshot);
@@ -2018,7 +2021,9 @@
         if (queuedSave) {
           const next = queuedSave;
           queuedSave = null;
-          saveSnapshot(next.snapshot, next.options);
+          if (!(saveSucceeded && snapshotKey(next.snapshot) === snapshotKey(snapshot))) {
+            saveSnapshot(next.snapshot, next.options);
+          }
         }
       }
     }
@@ -2069,8 +2074,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v9') {
-          showToast('後端尚未更新至 v9，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v10') {
+          showToast('後端尚未更新至 v10，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
