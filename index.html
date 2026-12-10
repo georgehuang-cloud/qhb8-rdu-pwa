@@ -512,7 +512,7 @@
 
     <div class="summary-bar">
       <span id="lblCount">載入中...</span>
-      <span id="lblHint">點選店家卡片填寫（返回鍵 v2）</span>
+      <span id="lblHint">點選店家卡片填寫（v4 快速同步版）</span>
     </div>
 
     <div id="storeList"></div>
@@ -548,11 +548,11 @@
 
   <script>
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
-    const STATUS_SYNC_INTERVAL_MS = 5000;
-    const FULL_SYNC_INTERVAL_MS = 60000;
-    const AUTO_SAVE_DELAY_MS = 1500;
+    const STATUS_SYNC_INTERVAL_MS = 3000;
+    const FULL_SYNC_INTERVAL_MS = 120000;
+    const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = '返回鍵 v2';
+    const APP_BUILD = 'v4 快速同步版';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -669,11 +669,14 @@
       return null;
     }
 
-    function setDetailCacheForMode(sheetName, mcsCode, storeObj, adminFlag, reportValue = null) {
+    function setDetailCacheForMode(sheetName, mcsCode, storeObj, adminFlag, reportValue = null, writeLocal = true) {
       if (!storeObj) return;
       const key = getDetailCacheKey(sheetName, mcsCode, adminFlag, reportValue);
       storeDetailCache.set(key, storeObj);
-      writeLocalJson(LS_DETAIL_PREFIX + key, storeObj);
+      // 全清單載入時只放記憶體快取，避免逐店寫入 localStorage 拖慢手機。
+      if (writeLocal) {
+        writeLocalJson(LS_DETAIL_PREFIX + key, storeObj);
+      }
     }
 
     function applyAdminUiState() {
@@ -950,14 +953,16 @@
       throw lastErr;
     }
 
-    async function apiGet(paramsObj) {
+    async function apiGet(paramsObj, options = {}) {
       const rep = getCurrentReport();
       const qs = new URLSearchParams({
         report: rep.value,
         spreadsheetId: rep.spreadsheetId || '',
         ...paramsObj
       }).toString();
-      return fetchWithTimeoutAndRetry(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' }, 45000, 1);
+      const timeoutMs = options.timeoutMs || 45000;
+      const retries = options.retries !== undefined ? options.retries : 1;
+      return fetchWithTimeoutAndRetry(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' }, timeoutMs, retries);
     }
 
     async function apiPost(payload, reportOverride = null, adminOverride = null) {
@@ -972,7 +977,7 @@
           admin: adminFlag ? '1' : '0',
           ...payload
         })
-      }, 45000, 1);
+      }, 20000, 0);
     }
 
     function showToast(msg) {
@@ -1234,8 +1239,8 @@
                 ? baseDetail.allItems
                 : (baseDetail.items || [])
             });
-            setDetailCacheForMode(st.sheet, st.mcsCode, baseDetail, false);
-            setDetailCacheForMode(st.sheet, st.mcsCode, adminDetail, true);
+            setDetailCacheForMode(st.sheet, st.mcsCode, baseDetail, false, null, false);
+            setDetailCacheForMode(st.sheet, st.mcsCode, adminDetail, true, null, false);
           }
         });
 
@@ -1271,7 +1276,7 @@
           action: 'statuses',
           sheet: 'ALL',
           bust: '0'
-        });
+        }, { timeoutMs: 10000, retries: 0 });
         if (!res.ok || getCurrentReport().value !== rep.value) return;
 
         const incoming = res.stores || [];
@@ -1524,10 +1529,19 @@
       } catch (e) {}
     }
 
+    function normalizeFullWidthNumericText(val) {
+      return String(val === null || val === undefined ? '' : val)
+        .trim()
+        .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/－/g, '-')
+        .replace(/＋/g, '+')
+        .replace(/．/g, '.');
+    }
+
     function isAbnormalFieldFrontend(val) {
       if (val === null || val === undefined || val === '') return false;
       if (typeof val === 'number') return !isFinite(val);
-      const s = String(val).trim();
+      const s = normalizeFullWidthNumericText(val);
       if (s === '') return false;
       return !/^-?\d+(\.\d+)?$/.test(s);
     }
@@ -1535,11 +1549,8 @@
     function parseNumOrNull(val) {
       if (val === null || val === undefined || val === '') return null;
       if (typeof val === 'number') return isFinite(val) ? val : null;
-      let s = String(val).trim();
+      const s = normalizeFullWidthNumericText(val);
       if (s === '') return null;
-      if (/[\uff10-\uff19]/.test(s)) {
-        s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
-      }
       if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
       const n = Number(s);
       return isNaN(n) ? null : n;
@@ -1548,7 +1559,7 @@
     function hasAnyZeroTargetFilledFrontend(val) {
       if (val === null || val === undefined || val === '') return false;
       if (typeof val === 'number') return isFinite(val) && val > 0;
-      const s = String(val).trim();
+      const s = normalizeFullWidthNumericText(val);
       if (s === '') return false;
       if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
       const n = Number(s);
@@ -1896,24 +1907,11 @@
       ]);
     }
 
-    function isSnapshotAutoSavable(snapshot) {
-      return snapshot.items.every(it =>
-        ['target', 'arrival', 'rms'].every(field =>
-          it[field] === undefined ||
-          String(it[field]).trim() === '' ||
-          parseNumOrNull(it[field]) !== null
-        )
-      );
-    }
-
     async function flushAutoSave() {
       if (!currentStore || !editorDirty) return true;
       const snapshot = captureEditorSnapshot();
       if (!snapshot) return true;
-      if (!isSnapshotAutoSavable(snapshot)) {
-        setEditorSyncStatus('內容含非數字，尚未自動同步，請確認後按儲存');
-        return false;
-      }
+      // 數字、文字、全形字都自動同步，不再擋下非數字內容。
       return saveSnapshot(snapshot, { auto: true });
     }
 
@@ -1936,9 +1934,11 @@
         const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
         if (idx !== -1) {
           prevStatus = allStores[idx].status;
-          allStores[idx] = Object.assign({}, allStores[idx], { status: snapshot.status });
-          saveReportStoresToCache(rep.value, allStores);
-          renderStores();
+          if (prevStatus !== snapshot.status) {
+            allStores[idx] = Object.assign({}, allStores[idx], { status: snapshot.status });
+            saveReportStoresToCache(rep.value, allStores);
+            renderStores();
+          }
         }
       }
       setEditorSyncStatus(options.auto ? '自動同步中…' : '同步中…', snapshot);
@@ -1960,7 +1960,7 @@
         }
         if (getCurrentReport().value === rep.value && res.status) {
           const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
-          if (idx !== -1) {
+          if (idx !== -1 && allStores[idx].status !== res.status) {
             allStores[idx] = Object.assign({}, allStores[idx], { status: res.status });
             saveReportStoresToCache(rep.value, allStores);
             renderStores();
@@ -2017,11 +2017,9 @@
     function closeEditorDom() {
       if (currentStore && editorDirty) {
         const snapshot = captureEditorSnapshot();
-        if (snapshot && isSnapshotAutoSavable(snapshot)) {
+        if (snapshot) {
           editorDirty = false;
           saveSnapshot(snapshot, { auto: true });
-        } else {
-          showToast('有未同步的異常內容，請重新開啟該門市確認');
         }
       }
       document.getElementById('editorModal').style.display = 'none';
