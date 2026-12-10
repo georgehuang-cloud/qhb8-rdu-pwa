@@ -550,8 +550,8 @@
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
     const AUTO_SYNC_INTERVAL_MS = 15000;
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v11_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v11_';
+    const LS_STORES_PREFIX = 'rdu_stores_v12_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
 
     const REPORTS = [
       {
@@ -1088,10 +1088,35 @@
         }
 
         const nextStores = res.stores || [];
-        const prevSerialized = JSON.stringify(allStores);
-        const nextSerialized = JSON.stringify(nextStores);
+        const liteStores = nextStores.map(st => ({
+          sheet: st.sheet,
+          mcsCode: st.mcsCode,
+          grade: st.grade,
+          area: st.area,
+          subArea: st.subArea,
+          storeName: st.storeName,
+          md: st.md,
+          status: st.status
+        }));
 
-        allStores = nextStores;
+        const prevSerialized = JSON.stringify(allStores);
+        const nextSerialized = JSON.stringify(liteStores);
+
+        nextStores.forEach(st => {
+          if (st && st.detail && st.sheet && st.mcsCode) {
+            const baseDetail = st.detail;
+            const adminDetail = Object.assign({}, baseDetail, {
+              isAdminView: true,
+              items: Array.isArray(baseDetail.allItems) && baseDetail.allItems.length > 0
+                ? baseDetail.allItems
+                : (baseDetail.items || [])
+            });
+            setDetailCacheForMode(st.sheet, st.mcsCode, baseDetail, false);
+            setDetailCacheForMode(st.sheet, st.mcsCode, adminDetail, true);
+          }
+        });
+
+        allStores = liteStores;
         saveReportStoresToCache(rep.value, allStores);
 
         if (!isAutoSync || prevSerialized !== nextSerialized) {
