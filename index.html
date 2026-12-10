@@ -548,14 +548,14 @@
 
   <script>
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
-    const STATUS_SYNC_INTERVAL_MS = 3000;
+    const STATUS_SYNC_INTERVAL_MS = 5000;
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v11 只寫變動欄位版';
+    const APP_BUILD = 'v13 唯讀即時更新版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v14_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v14_';
+    const LS_STORES_PREFIX = 'rdu_stores_v15_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v15_';
 
     const REPORTS = [
       {
@@ -688,8 +688,8 @@
       if (btn) btn.textContent = isAdminAuthenticated ? '登出後台' : '後台管理';
       if (hint) {
         hint.textContent = isAdminAuthenticated
-          ? `後台模式：可調整目標數與全報表機型（${APP_BUILD}）`
-          : `點選店家卡片填寫（${APP_BUILD}）`;
+          ? `後台模式：可修正異常與調整目標數（${APP_BUILD}）`
+          : `前台唯讀呈現，異常修正請後台登入（${APP_BUILD}）`;
       }
     }
 
@@ -837,7 +837,7 @@
       if (entered === ADMIN_PASSCODE) {
         isAdminAuthenticated = true;
         applyAdminUiState();
-        showToast('後台登入成功，可調整各機型目標數');
+        showToast('後台登入成功，可修正異常與調整目標數');
         const refreshEditor = () => {
           if (currentStore) {
             openEditor(currentStore.sheet, currentStore.mcsCode, { pushHistory: false });
@@ -1269,7 +1269,8 @@
 
     async function syncStoreStatuses() {
       const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
-      if (statusSyncInFlight || allStores.length === 0 || modalOpen || isSaving) return;
+      // 前台唯讀時不暫停更新；只有後台編輯／儲存期間才暫停，避免覆蓋輸入中內容。
+      if (statusSyncInFlight || allStores.length === 0 || (modalOpen && isAdminAuthenticated) || isSaving) return;
       const rep = getCurrentReport();
       statusSyncInFlight = true;
       try {
@@ -1333,6 +1334,13 @@
         loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
       }
     }, FULL_SYNC_INTERVAL_MS);
+
+    setInterval(() => {
+      const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
+      if (document.visibilityState === 'visible' && modalOpen && !isAdminAuthenticated && currentStore) {
+        refreshEditorDetailInBackground(currentStore.sheet, currentStore.mcsCode);
+      }
+    }, 10000);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
@@ -1739,11 +1747,11 @@
                 <div class="grid-2">
                   <div>
                     <label>到貨數</label>
-                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" oninput="onMetricInput(${idx})" placeholder="輸入到貨數" />
+                    <input type="text" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" readonly placeholder="—" />
                   </div>
                   <div>
                     <label>RMS 開通數</label>
-                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" oninput="onMetricInput(${idx})" placeholder="輸入 RMS 數" />
+                    <input type="text" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" readonly placeholder="—" />
                   </div>
                 </div>
               </div>
@@ -1752,26 +1760,28 @@
         });
       }
 
+      const readOnlyAttr = isAdminAuthenticated ? '' : 'readonly';
       html += `
         <div class="panel">
           <div style="margin-bottom:10px;">
             <label for="edNote">備註</label>
-            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="輸入現場狀況或備註..." oninput="onEditorTextInput()" />
+            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="${isAdminAuthenticated ? '輸入現場狀況或備註...' : '—'}" ${readOnlyAttr} oninput="onEditorTextInput()" />
           </div>
           <div>
             <label for="edRmsErr">RMS 異常備註（異常請填 V）</label>
-            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="若 RMS 異常請輸入 V" oninput="onEditorTextInput()" />
+            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="${isAdminAuthenticated ? '若 RMS 異常請輸入 V' : '—'}" ${readOnlyAttr} oninput="onEditorTextInput()" />
           </div>
         </div>
 
-        <div id="edSyncStatus" style="font-size:13px;color:#6b7280;text-align:center;margin-bottom:8px;">修改後將自動同步至試算表</div>
-        <button class="btn-primary save-btn" id="btnSave" onclick="submitUpdate()">${isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表'}</button>
+        <div id="edSyncStatus" style="font-size:13px;color:#6b7280;text-align:center;margin-bottom:8px;">${isAdminAuthenticated ? '修改後將自動同步至試算表' : '前台唯讀呈現，異常修正請後台登入'}</div>
+        ${isAdminAuthenticated ? '<button class="btn-primary save-btn" id="btnSave" onclick="submitUpdate()">後台儲存並同步至總表</button>' : ''}
       `;
 
       body.innerHTML = html;
     }
 
     function onMetricInput(idx) {
+      if (!isAdminAuthenticated) return;
       if (!currentStore || !currentStore.items[idx]) return;
       const card = document.getElementById(`metricCard_${idx}`);
       if (!card) return;
@@ -1802,6 +1812,7 @@
     }
 
     function onEditorTextInput() {
+      if (!isAdminAuthenticated) return;
       updateEditorStatusLabel();
       markEditorDirty();
     }
@@ -1915,6 +1926,7 @@
     }
 
     async function flushAutoSave() {
+      if (!isAdminAuthenticated) return true;
       if (!currentStore || !editorDirty) return true;
       const snapshot = captureEditorSnapshot();
       if (!snapshot) return true;
@@ -2056,6 +2068,10 @@
     }
 
     async function submitUpdate() {
+      if (!isAdminAuthenticated) {
+        showToast('前台唯讀呈現，異常修正請後台登入');
+        return;
+      }
       if (!currentStore) return;
       clearTimeout(autoSaveTimer);
       const snapshot = captureEditorSnapshot();
@@ -2079,8 +2095,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v11') {
-          showToast('後端尚未更新至 v11，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v13') {
+          showToast('後端尚未更新至 v13，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
