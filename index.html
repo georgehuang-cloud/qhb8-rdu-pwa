@@ -552,10 +552,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v7 無目標須空白版';
+    const APP_BUILD = 'v8 無目標0異常版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v12_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
+    const LS_STORES_PREFIX = 'rdu_stores_v13_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v13_';
 
     const REPORTS = [
       {
@@ -2062,8 +2062,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v7') {
-          showToast('後端尚未更新至 v7，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v8') {
+          showToast('後端尚未更新至 v8，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
