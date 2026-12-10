@@ -305,7 +305,7 @@
       font-size: 13px;
       color: var(--muted);
     }
-    #editorModal, #adminLoginModal {
+    #editorModal, #statsModal, #adminLoginModal {
       display: none;
       position: fixed;
       inset: 0;
@@ -434,6 +434,33 @@
       min-width: 56px;
       white-space: nowrap;
     }
+    .stats-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    .stats-table th, .stats-table td {
+      border: 1px solid var(--border);
+      padding: 6px 4px;
+      text-align: center;
+      white-space: nowrap;
+    }
+    .stats-table th {
+      background: #f3f4f6;
+      font-size: 12px;
+    }
+    .stats-table td:first-child, .stats-table th:first-child {
+      text-align: left;
+    }
+    .stats-table tr.total-row td {
+      font-weight: 700;
+      background: #fef3c7;
+    }
+    .pct-blue { color: #0070c0; font-weight: 700; }
+    .pct-red { color: #dc2626; font-weight: 700; }
+    .stats-scroll { overflow-x: auto; margin-bottom: 14px; }
+    .stats-model-tab.active { box-shadow: 0 0 0 2px #1a56db; }
     .toast {
       position: fixed;
       bottom: 20px;
@@ -457,6 +484,7 @@
     </div>
     <div class="header-actions">
       <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+      <button class="btn-admin-top" id="btnStats" type="button" onclick="openStats()">統計</button>
       <button class="btn-admin-top" id="btnAdminToggle" type="button" onclick="handleAdminButtonClick()">後台管理</button>
     </div>
   </header>
@@ -550,6 +578,15 @@
     <div class="container" id="edBody"></div>
   </div>
 
+  <div id="statsModal">
+    <div class="modal-head">
+      <button class="btn-secondary btn-back" onclick="closeStats()">返回</button>
+      <div style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">機型統計</div>
+      <div style="width:60px;"></div>
+    </div>
+    <div class="container" id="statsBody"></div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -558,10 +595,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v16 RMS異常標籤版';
+    const APP_BUILD = 'v17 機型統計版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v18_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v18_';
+    const LS_STORES_PREFIX = 'rdu_stores_v19_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v19_';
 
     const REPORTS = [
       {
@@ -704,7 +741,7 @@
       try {
         const hash = state.appView === 'editor'
           ? '#editor'
-          : (state.appView === 'admin-login' ? '#admin' : '#list');
+          : (state.appView === 'admin-login' ? '#admin' : (state.appView === 'stats' ? '#stats' : '#list'));
         history.pushState(state, '', location.href.split('#')[0] + hash);
         return true;
       } catch (e) {
@@ -745,17 +782,24 @@
 
       if (state.appView === 'editor') {
         closeAdminLoginModalDom();
+        closeStatsDom();
         exitBackArmedUntil = 0;
         if (!currentStore || currentStore.sheet !== state.sheet || currentStore.mcsCode !== state.mcsCode) {
           openEditor(state.sheet, state.mcsCode, { pushHistory: false });
         } else {
           document.getElementById('editorModal').style.display = 'block';
         }
+      } else if (state.appView === 'stats') {
+        closeAdminLoginModalDom();
+        closeEditorDom();
+        openStatsDom();
+        if (!statsData) loadModelStats(false);
       } else if (state.appView === 'admin-login') {
         openAdminLoginModalDom();
       } else {
         closeAdminLoginModalDom();
         closeEditorDom();
+        closeStatsDom();
         if (state.guard === false) {
           const now = Date.now();
           if (now <= exitBackArmedUntil) {
@@ -2113,6 +2157,162 @@
       }
     }
 
+    // ---------- 機型統計 ----------
+    let statsData = null;
+    let statsModel = '';
+    let statsUnarrivedChannel = 'ALL';
+    let statsUnarrivedCache = {};
+    let statsLoading = false;
+
+    function openStatsDom() {
+      document.getElementById('statsModal').style.display = 'block';
+    }
+
+    function closeStatsDom() {
+      document.getElementById('statsModal').style.display = 'none';
+    }
+
+    function openStats() {
+      openStatsDom();
+      if ((history.state || {}).appView !== 'stats') {
+        ensureHistoryGuard();
+        pushAppState({ appView: 'stats' });
+      }
+      if (!statsData) loadModelStats(false);
+    }
+
+    function closeStats() {
+      if ((history.state || {}).appView === 'stats') {
+        history.back();
+      } else {
+        closeStatsDom();
+      }
+    }
+
+    function formatStatsPct(v) {
+      if (v === null || v === undefined || !isFinite(v)) return '—';
+      const pct = Math.round(v * 1000) / 10;
+      return String(pct).replace(/\.0$/, '') + '%';
+    }
+
+    function statsPctClass(v) {
+      if (v === null || v === undefined || !isFinite(v)) return '';
+      return Math.abs(v - 1) < 1e-9 ? 'pct-blue' : 'pct-red';
+    }
+
+    async function loadModelStats(bust) {
+      if (statsLoading) return;
+      statsLoading = true;
+      const body = document.getElementById('statsBody');
+      if (body && !statsData) body.innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">統計載入中...</div>';
+      try {
+        const res = await apiGet({ action: 'stats', bust: bust ? '1' : '0' }, { timeoutMs: 60000 });
+        if (!res || !res.ok || !Array.isArray(res.models)) throw new Error('統計資料讀取失敗');
+        statsData = res;
+        if (!statsModel || !res.models.some(m => m.model === statsModel)) {
+          statsModel = res.models.length ? res.models[0].model : '';
+        }
+        statsUnarrivedCache = {};
+        renderStats();
+      } catch (err) {
+        if (body) body.innerHTML = '<div class="panel" style="text-align:center;color:#dc2626;">統計載入失敗，請按重新整理再試一次</div>';
+        showToast('統計載入失敗');
+      } finally {
+        statsLoading = false;
+      }
+    }
+
+    function setStatsModel(model) {
+      statsModel = model;
+      statsUnarrivedChannel = 'ALL';
+      renderStats();
+    }
+
+    function setStatsUnarrivedChannel(channel) {
+      statsUnarrivedChannel = channel;
+      renderStatsUnarrived();
+    }
+
+    function renderStatsTable(group) {
+      const rowsHtml = group.rows.map(r => `
+        <tr class="${r.channel === '總計' ? 'total-row' : ''}">
+          <td>${escapeHtml(r.channel)}</td>
+          <td>${r.stores > 0 ? r.stores : '—'}</td>
+          <td>${r.stores > 0 ? r.arrivedStores : '—'}</td>
+          <td class="${statsPctClass(r.coverage)}">${formatStatsPct(r.coverage)}</td>
+          <td>${r.target > 0 ? r.target : '—'}</td>
+          <td>${r.target > 0 ? r.arrival : '—'}</td>
+          <td class="${statsPctClass(r.rate)}">${formatStatsPct(r.rate)}</td>
+          <td>${r.target > 0 ? r.rms : '—'}</td>
+          <td class="${statsPctClass(r.rmsRate)}">${formatStatsPct(r.rmsRate)}</td>
+        </tr>`).join('');
+      return `
+        <div style="font-weight:700; font-size:14px; margin: 12px 0 6px;">${escapeHtml(group.name)}</div>
+        <div class="stats-scroll">
+          <table class="stats-table">
+            <thead><tr><th>通路</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
+    }
+
+    function renderStats() {
+      const body = document.getElementById('statsBody');
+      if (!body || !statsData) return;
+      const model = statsData.models.find(m => m.model === statsModel) || statsData.models[0];
+      if (!model) {
+        body.innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">目前沒有可統計的機型</div>';
+        return;
+      }
+      statsModel = model.model;
+      const tabsHtml = statsData.models.map(m => `
+        <button class="chip-btn ${m.model === statsModel ? 'chip-arr-done stats-model-tab active' : 'chip-neutral stats-model-tab'}" onclick="setStatsModel('${escapeAttr(m.model)}')">${escapeHtml(m.model)}（未到貨 ${m.unarrivedCount} 家）</button>`).join('');
+      body.innerHTML = `
+        <div class="panel">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div style="font-weight:700;">${escapeHtml(model.model)} RDU 到貨／上展進度回報</div>
+            <button class="btn-tool" type="button" onclick="loadModelStats(true)">重新整理</button>
+          </div>
+          <div class="filter-actions">${tabsHtml}</div>
+          ${model.groups.map(g => renderStatsTable(g)).join('')}
+        </div>
+        <div class="panel">
+          <div style="font-weight:700; margin-bottom:8px;">未到貨門市名單</div>
+          <label for="selStatsUnarrivedChannel">通路</label>
+          <select id="selStatsUnarrivedChannel" onchange="setStatsUnarrivedChannel(this.value)">
+            <option value="ALL">全部通路</option>
+            ${CHANNELS.filter(c => c.value !== 'ALL').map(c => `<option value="${escapeAttr(c.value)}" ${statsUnarrivedChannel === c.value ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
+          </select>
+          <div id="statsUnarrivedList" style="margin-top:10px;"></div>
+        </div>`;
+      renderStatsUnarrived();
+    }
+
+    async function renderStatsUnarrived() {
+      const listEl = document.getElementById('statsUnarrivedList');
+      if (!listEl || !statsModel) return;
+      const key = statsModel + '|' + statsUnarrivedChannel;
+      let data = statsUnarrivedCache[key];
+      if (!data) {
+        listEl.innerHTML = '<div style="color:#6b7280; font-size:13px;">未到貨名單載入中...</div>';
+        try {
+          data = await apiGet({ action: 'unarrived', model: statsModel, channel: statsUnarrivedChannel }, { timeoutMs: 60000 });
+          if (!data || !data.ok) throw new Error('未到貨名單讀取失敗');
+          statsUnarrivedCache[key] = data;
+        } catch (err) {
+          listEl.innerHTML = '<div style="color:#dc2626; font-size:13px;">未到貨名單載入失敗，請按重新整理再試一次</div>';
+          return;
+        }
+      }
+      if (!data.total) {
+        listEl.innerHTML = '<div style="color:#6b7280; font-size:13px;">此機型目前沒有未到貨門市</div>';
+        return;
+      }
+      listEl.innerHTML = `<div style="font-size:13px; color:#6b7280; margin-bottom:8px;">共 ${data.total} 家未到貨</div>` + data.groups.map(g => `
+        <div style="font-weight:700; font-size:14px; margin:10px 0 4px;">${escapeHtml(g.channel)}（${g.count} 家）</div>
+        ${g.stores.map(s => `<div style="font-size:14px; padding:4px 0; border-bottom:1px solid #f3f4f6;">${escapeHtml(s.storeName || s.mcsCode)} <span style="color:#6b7280; font-size:12px;">${escapeHtml(s.mcsCode)}｜${escapeHtml(s.md || '')}｜目標 ${s.target}</span></div>`).join('')}`).join('');
+    }
+
     async function submitUpdate() {
       if (!isAdminAuthenticated) {
         showToast('前台唯讀呈現，異常修正請後台登入');
@@ -2141,8 +2341,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v16') {
-          showToast('後端尚未更新至 v16，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v17') {
+          showToast('後端尚未更新至 v17，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
