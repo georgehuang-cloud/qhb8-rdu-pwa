@@ -9,12 +9,14 @@
   <meta name="apple-mobile-web-app-title" content="RDU 回報" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
-  <title>通路到貨／RMS 手機回報</title>
+  <title>QHB8 RDU 手機回報系統</title>
   <style>
     :root {
       --bg: #f4f6f9;
       --card: #ffffff;
       --primary: #1a56db;
+      --admin: #7c2d12;
+      --admin-bg: #fff7ed;
       --text: #111827;
       --muted: #6b7280;
       --border: #e5e7eb;
@@ -41,8 +43,8 @@
       z-index: 20;
       background: var(--primary);
       color: #fff;
-      padding: 14px 16px;
-      font-size: 17px;
+      padding: 12px 14px;
+      font-size: 16px;
       font-weight: 700;
       box-shadow: 0 2px 6px rgba(0,0,0,0.12);
       display: flex;
@@ -50,17 +52,66 @@
       align-items: center;
       gap: 8px;
     }
+    header.admin-active {
+      background: #9a3412;
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .header-title {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .admin-badge {
+      display: none;
+      background: #fef3c7;
+      color: #92400e;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    header.admin-active .admin-badge {
+      display: inline-block;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
     .btn-install-top {
       display: none;
       background: #ffffff;
       color: var(--primary);
       border: none;
       border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn-admin-top {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      border-radius: 8px;
       padding: 6px 10px;
       font-size: 12px;
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
+    }
+    header.admin-active .btn-admin-top {
+      background: #fff7ed;
+      color: #9a3412;
+      border-color: #fff7ed;
     }
     .container {
       padding: 12px 14px;
@@ -74,6 +125,20 @@
       border: 1px solid var(--border);
       margin-bottom: 12px;
     }
+    .admin-banner {
+      display: none;
+      background: var(--admin-bg);
+      border: 1px solid #fdba74;
+      color: var(--admin);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    body.is-admin .admin-banner {
+      display: block;
+    }
     .report-row {
       margin-bottom: 10px;
     }
@@ -86,10 +151,11 @@
       display: flex;
       gap: 8px;
       align-items: center;
+      flex-wrap: wrap;
     }
     .search-row input[type="text"] {
       flex: 1;
-      min-width: 0;
+      min-width: 160px;
     }
     label {
       display: block;
@@ -98,7 +164,7 @@
       margin-bottom: 4px;
       font-weight: 600;
     }
-    select, input[type="text"] {
+    select, input[type="text"], input[type="password"] {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid #d1d5db;
@@ -139,10 +205,12 @@
     .chip-incomplete { background: var(--warn-bg); color: var(--warn-text); }
     .chip-arr-done { background: var(--info-bg); color: var(--info-text); }
     .chip-rms-done { background: var(--ok-bg); color: var(--ok-text); }
+    .chip-neutral { background: #f3f4f6; color: #374151; border-color: #d1d5db; }
     .chip-unreported.active { box-shadow: 0 0 0 2px #dc2626; }
     .chip-incomplete.active { box-shadow: 0 0 0 2px #d97706; }
     .chip-arr-done.active { box-shadow: 0 0 0 2px #2563eb; }
     .chip-rms-done.active { box-shadow: 0 0 0 2px #16a34a; }
+    .chip-neutral.active { box-shadow: 0 0 0 2px #4b5563; }
     .btn-tool {
       padding: 10px 12px;
       border-radius: 8px;
@@ -168,6 +236,8 @@
       font-size: 13px;
       color: var(--muted);
       margin: 6px 2px 10px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .store-card {
       background: var(--card);
@@ -218,13 +288,48 @@
       font-size: 13px;
       color: var(--muted);
     }
-    #editorModal {
+    #editorModal, #adminLoginModal {
       display: none;
       position: fixed;
       inset: 0;
       z-index: 50;
       background: var(--bg);
       overflow-y: auto;
+    }
+    #adminLoginModal {
+      z-index: 60;
+      background: rgba(17, 24, 39, 0.55);
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    #adminLoginModal.open {
+      display: flex;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 380px;
+      background: #fff;
+      border-radius: 14px;
+      padding: 18px;
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+    }
+    .login-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin-bottom: 6px;
+    }
+    .login-desc {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 14px;
+      line-height: 1.45;
+    }
+    .login-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
     }
     .modal-head {
       position: sticky;
@@ -257,6 +362,10 @@
       border-left: 4px solid #16a34a;
       background: #f6fdf9;
     }
+    .metric-card.border-zero {
+      border-left: 4px solid #9a3412;
+      background: #fff7ed;
+    }
     .metric-head {
       display: flex;
       justify-content: space-between;
@@ -264,6 +373,7 @@
       font-weight: 700;
       margin-bottom: 8px;
       font-size: 15px;
+      gap: 8px;
     }
     .target-pill {
       font-size: 12px;
@@ -271,6 +381,11 @@
       color: #1d4ed8;
       padding: 2px 8px;
       border-radius: 6px;
+      white-space: nowrap;
+    }
+    .target-pill.zero-pill {
+      background: #ffedd5;
+      color: #9a3412;
     }
     .btn-primary {
       width: 100%;
@@ -282,6 +397,9 @@
       font-size: 16px;
       font-weight: 700;
       cursor: pointer;
+    }
+    body.is-admin .btn-primary.save-btn {
+      background: #9a3412;
     }
     .btn-primary:disabled { opacity: 0.6; }
     .btn-secondary {
@@ -308,12 +426,22 @@
   </style>
 </head>
 <body>
-  <header>
-    <span>QHB8 RDU 手機回報系統</span>
-    <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+  <header id="mainHeader">
+    <div class="header-left">
+      <span class="header-title">QHB8 RDU 手機回報系統</span>
+      <span class="admin-badge" id="adminBadge">後台模式</span>
+    </div>
+    <div class="header-actions">
+      <button class="btn-install-top" id="btnInstallPwa" onclick="installPwa()">安裝 APP</button>
+      <button class="btn-admin-top" id="btnAdminToggle" type="button" onclick="handleAdminButtonClick()">後台管理</button>
+    </div>
   </header>
 
   <div class="container">
+    <div class="admin-banner" id="adminBanner">
+      已啟用後台管理模式：顯示目前報表全部機型欄位（包含目標數為 0／已移除目標的機型），可檢視並修改異動。
+    </div>
+
     <div class="panel">
       <div class="report-row">
         <label for="selReport">報表選擇</label>
@@ -359,6 +487,8 @@
         <button class="chip-btn chip-incomplete" id="chipINCOMPLETE" onclick="setStatusFilter('未完成')">未完成</button>
         <button class="chip-btn chip-arr-done" id="chipARR_DONE" onclick="setStatusFilter('到貨完成')">到貨完成</button>
         <button class="chip-btn chip-rms-done" id="chipRMS_DONE" onclick="setStatusFilter('開通完成')">開通完成</button>
+        <button class="chip-btn chip-neutral" id="chipNO_TARGET" onclick="setStatusFilter('無目標數')">無目標數</button>
+        <button class="chip-btn chip-neutral" id="chipRMS_ERR" onclick="setStatusFilter('RMS異常')">RMS異常</button>
       </div>
     </div>
 
@@ -368,6 +498,23 @@
     </div>
 
     <div id="storeList"></div>
+  </div>
+
+  <div id="adminLoginModal" onclick="handleLoginBackdropClick(event)">
+    <div class="login-card" onclick="event.stopPropagation()">
+      <div class="login-title">後台管理登入</div>
+      <div class="login-desc">
+        輸入管理密碼後，可檢視並修改目前報表全部機型欄位（包含目標數為 0 或已移除目標的機型）。
+      </div>
+      <div>
+        <label for="txtAdminPwd">管理密碼</label>
+        <input id="txtAdminPwd" type="password" inputmode="numeric" placeholder="請輸入後台密碼" onkeydown="handlePwdKeydown(event)" />
+      </div>
+      <div class="login-actions">
+        <button class="btn-secondary" type="button" style="flex:1;" onclick="closeAdminLoginModal()">取消</button>
+        <button class="btn-primary" type="button" style="flex:1; padding:10px; font-size:15px;" onclick="verifyAdminPassword()">登入後台</button>
+      </div>
+    </div>
   </div>
 
   <div id="editorModal">
@@ -384,6 +531,7 @@
   <script>
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
     const AUTO_SYNC_INTERVAL_MS = 15000;
+    const ADMIN_PASSCODE = '28681442';
 
     const REPORTS = [
       {
@@ -412,6 +560,18 @@
       { value: 'FET FS', label: 'FET FS' }
     ];
 
+    const STATUS_CHIP_MAP = {
+      'ALL': 'chipALL',
+      '未回報': 'chipUNREPORTED',
+      '異常': 'chipABNORMAL',
+      '未到貨': 'chipNO_ARRIVAL',
+      '未完成': 'chipINCOMPLETE',
+      '到貨完成': 'chipARR_DONE',
+      '開通完成': 'chipRMS_DONE',
+      '無目標數': 'chipNO_TARGET',
+      'RMS異常': 'chipRMS_ERR'
+    };
+
     let allStores = [];
     let statusFilter = 'ALL';
     let currentStore = null;
@@ -420,8 +580,83 @@
     let activeLoadToken = 0;
     let isSaving = false;
     let isBackgroundSyncing = false;
+    let isAdminAuthenticated = false;
 
     const reportStoresCache = new Map();
+
+    function applyAdminUiState() {
+      const header = document.getElementById('mainHeader');
+      const btn = document.getElementById('btnAdminToggle');
+      const hint = document.getElementById('lblHint');
+      document.body.classList.toggle('is-admin', isAdminAuthenticated);
+      if (header) header.classList.toggle('admin-active', isAdminAuthenticated);
+      if (btn) btn.textContent = isAdminAuthenticated ? '登出後台' : '後台管理';
+      if (hint) {
+        hint.textContent = isAdminAuthenticated
+          ? '後台模式：顯示整張報表全部機型'
+          : '點選店家卡片填寫';
+      }
+    }
+
+    function handleAdminButtonClick() {
+      if (isAdminAuthenticated) {
+        isAdminAuthenticated = false;
+        applyAdminUiState();
+        showToast('已登出後台管理');
+        if (currentStore) {
+          openEditor(currentStore.sheet, currentStore.mcsCode);
+        }
+        return;
+      }
+      openAdminLoginModal();
+    }
+
+    function openAdminLoginModal() {
+      const modal = document.getElementById('adminLoginModal');
+      const input = document.getElementById('txtAdminPwd');
+      if (input) input.value = '';
+      if (modal) modal.classList.add('open');
+      setTimeout(() => input && input.focus(), 60);
+    }
+
+    function closeAdminLoginModal() {
+      const modal = document.getElementById('adminLoginModal');
+      if (modal) modal.classList.remove('open');
+    }
+
+    function handleLoginBackdropClick(e) {
+      if (e.target && e.target.id === 'adminLoginModal') {
+        closeAdminLoginModal();
+      }
+    }
+
+    function handlePwdKeydown(e) {
+      if (e.key === 'Enter') {
+        verifyAdminPassword();
+      } else if (e.key === 'Escape') {
+        closeAdminLoginModal();
+      }
+    }
+
+    function verifyAdminPassword() {
+      const input = document.getElementById('txtAdminPwd');
+      const entered = String(input ? input.value : '').trim();
+      if (entered === ADMIN_PASSCODE) {
+        isAdminAuthenticated = true;
+        closeAdminLoginModal();
+        applyAdminUiState();
+        showToast('後台登入成功，可查看目前報表全部機型');
+        if (currentStore) {
+          openEditor(currentStore.sheet, currentStore.mcsCode);
+        }
+      } else {
+        showToast('密碼錯誤，請重新輸入');
+        if (input) {
+          input.value = '';
+          input.focus();
+        }
+      }
+    }
 
     (function initServiceWorkerAutoUpdate() {
       if (!('serviceWorker' in navigator)) return;
@@ -535,6 +770,7 @@
         body: JSON.stringify({
           report: rep.value,
           spreadsheetId: rep.spreadsheetId || '',
+          admin: isAdminAuthenticated ? '1' : '0',
           ...payload
         })
       }, 45000, 1);
@@ -683,22 +919,17 @@
       fillSelect('selSubArea', validSubAreas, '全部小區', curSubArea || '');
     }
 
+    function applyStatusChipActiveStyles(activeMode) {
+      Object.keys(STATUS_CHIP_MAP).forEach(m => {
+        const el = document.getElementById(STATUS_CHIP_MAP[m]);
+        if (el) el.classList.toggle('active', m === activeMode);
+      });
+    }
+
     function resetAllFilters() {
       document.getElementById('txtSearch').value = '';
       statusFilter = 'ALL';
-      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
-        const idMap = {
-          'ALL': 'chipALL',
-          '未回報': 'chipUNREPORTED',
-          '異常': 'chipABNORMAL',
-          '未到貨': 'chipNO_ARRIVAL',
-          '未完成': 'chipINCOMPLETE',
-          '到貨完成': 'chipARR_DONE',
-          '開通完成': 'chipRMS_DONE'
-        };
-        const el = document.getElementById(idMap[m]);
-        if (el) el.classList.toggle('active', m === 'ALL');
-      });
+      applyStatusChipActiveStyles('ALL');
 
       syncAllFilterOptions({
         channel: 'ALL',
@@ -715,19 +946,7 @@
       const token = ++activeLoadToken;
       const rep = getCurrentReport();
       statusFilter = 'ALL';
-      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
-        const idMap = {
-          'ALL': 'chipALL',
-          '未回報': 'chipUNREPORTED',
-          '異常': 'chipABNORMAL',
-          '未到貨': 'chipNO_ARRIVAL',
-          '未完成': 'chipINCOMPLETE',
-          '到貨完成': 'chipARR_DONE',
-          '開通完成': 'chipRMS_DONE'
-        };
-        const el = document.getElementById(idMap[m]);
-        if (el) el.classList.toggle('active', m === 'ALL');
-      });
+      applyStatusChipActiveStyles('ALL');
       document.getElementById('txtSearch').value = '';
 
       const cached = reportStoresCache.get(rep.value);
@@ -748,7 +967,7 @@
       await loadAllStoresForCurrentReport(false, { channel: 'ALL', md: '', area: '', subArea: '' }, token);
     }
 
-    async function onCascadeFilterChange(changedField) {
+    async function onCascadeFilterChange() {
       syncAllFilterOptions({});
       savePrefs();
       renderStores();
@@ -832,19 +1051,7 @@
 
     function setStatusFilter(mode) {
       statusFilter = mode;
-      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
-        const idMap = {
-          'ALL': 'chipALL',
-          '未回報': 'chipUNREPORTED',
-          '異常': 'chipABNORMAL',
-          '未到貨': 'chipNO_ARRIVAL',
-          '未完成': 'chipINCOMPLETE',
-          '到貨完成': 'chipARR_DONE',
-          '開通完成': 'chipRMS_DONE'
-        };
-        const el = document.getElementById(idMap[m]);
-        if (el) el.classList.toggle('active', mode === m);
-      });
+      applyStatusChipActiveStyles(mode);
       renderStores();
     }
 
@@ -879,7 +1086,9 @@
         '未到貨': 0,
         '未完成': 0,
         '到貨完成': 0,
-        '開通完成': 0
+        '開通完成': 0,
+        '無目標數': 0,
+        'RMS異常': 0
       };
       baseList.forEach(st => {
         if (counts.hasOwnProperty(st.status)) {
@@ -894,6 +1103,8 @@
       document.getElementById('chipINCOMPLETE').textContent = `未完成 (${counts['未完成']})`;
       document.getElementById('chipARR_DONE').textContent = `到貨完成 (${counts['到貨完成']})`;
       document.getElementById('chipRMS_DONE').textContent = `開通完成 (${counts['開通完成']})`;
+      document.getElementById('chipNO_TARGET').textContent = `無目標數 (${counts['無目標數']})`;
+      document.getElementById('chipRMS_ERR').textContent = `RMS異常 (${counts['RMS異常']})`;
     }
 
     function renderStores() {
@@ -945,7 +1156,13 @@
       document.getElementById('editorModal').style.display = 'block';
 
       try {
-        const res = await apiGet({ action: 'detail', sheet: sheetName, mcsCode, bust: '0' });
+        const res = await apiGet({
+          action: 'detail',
+          sheet: sheetName,
+          mcsCode,
+          bust: isAdminAuthenticated ? '1' : '0',
+          admin: isAdminAuthenticated ? '1' : '0'
+        });
         if (!res.ok || !res.store) {
           showToast(res.message || '載入失敗');
           return closeEditor();
@@ -979,13 +1196,18 @@
 
     function getItemColorMode(it) {
       const targetNum = parseNumOrNull(it.target);
-      if (targetNum === null || targetNum <= 0) return 'red';
-      if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
-
       const arrStr = String(it.arrival ?? '').trim();
       const rmsStr = String(it.rms ?? '').trim();
       const arrNum = parseNumOrNull(arrStr);
       const rmsNum = parseNumOrNull(rmsStr);
+
+      if (targetNum === null || targetNum <= 0) {
+        if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
+        if ((arrNum !== null && arrNum > 0) || (rmsNum !== null && rmsNum > 0)) return 'red';
+        return isAdminAuthenticated ? 'zero' : 'red';
+      }
+
+      if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
 
       const arrivalMatchesTarget = (arrStr !== '' && arrNum !== null && arrNum === targetNum);
       if (!arrivalMatchesTarget) return 'red';
@@ -997,14 +1219,29 @@
     function colorPriority(mode) {
       if (mode === 'red') return 0;
       if (mode === 'blue') return 1;
-      return 2;
+      if (mode === 'green') return 2;
+      return 3;
     }
 
     function renderEditorForm(st) {
+      const rep = getCurrentReport();
       currentStore = JSON.parse(JSON.stringify(st));
-      currentStore.items = (currentStore.items || [])
-        .filter(it => Number(it.target) > 0)
-        .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
+      const sourceList = (isAdminAuthenticated && Array.isArray(currentStore.allItems) && currentStore.allItems.length > 0)
+        ? currentStore.allItems
+        : (currentStore.items || []);
+
+      if (isAdminAuthenticated) {
+        currentStore.items = sourceList.slice().sort((a, b) => {
+          const aZero = (Number(a.target) || 0) <= 0 ? 1 : 0;
+          const bZero = (Number(b.target) || 0) <= 0 ? 1 : 0;
+          if (aZero !== bZero) return aZero - bZero;
+          return colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b));
+        });
+      } else {
+        currentStore.items = sourceList
+          .filter(it => Number(it.target) > 0)
+          .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
+      }
 
       document.getElementById('edTitle').textContent = `${currentStore.sheet}｜${currentStore.storeName || currentStore.mcsCode}`;
       const body = document.getElementById('edBody');
@@ -1012,25 +1249,32 @@
       let html = `
         <div class="panel">
           <div style="font-size:13px;color:#6b7280;">
-            通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong> ｜ MD：<strong>${escapeHtml(currentStore.md || '-')}</strong>
+            報表：<strong>${escapeHtml(rep.label)}</strong> ｜ 通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong>
           </div>
           <div style="font-size:13px;color:#6b7280;margin-top:4px;">
-            區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>
+            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項）</strong>' : ''}
           </div>
         </div>
       `;
 
       if (currentStore.items.length === 0) {
-        html += `<div class="panel" style="text-align:center;color:#6b7280;">此店家目前沒有目標數（配量皆為 0）</div>`;
+        html += `<div class="panel" style="text-align:center;color:#6b7280;">此店家目前沒有可顯示的機型欄位</div>`;
       } else {
         currentStore.items.forEach((it, idx) => {
+          const targetNum = Number(it.target) || 0;
+          const isZeroTarget = targetNum <= 0;
           const mode = getItemColorMode(it);
-          const borderClass = mode === 'green' ? 'border-green' : (mode === 'blue' ? 'border-blue' : 'border-red');
+          const borderClass = mode === 'green'
+            ? 'border-green'
+            : (mode === 'blue' ? 'border-blue' : (mode === 'zero' ? 'border-zero' : 'border-red'));
+          const pillLabel = isZeroTarget ? '目標數：0（無目標）' : `目標數：${escapeHtml(String(targetNum))}`;
+          const pillClass = isZeroTarget ? 'target-pill zero-pill' : 'target-pill';
+
           html += `
             <div class="metric-card ${borderClass}" id="metricCard_${idx}">
               <div class="metric-head">
                 <span>${escapeHtml(it.label)}</span>
-                <span class="target-pill">目標數：${escapeHtml(String(it.target))}</span>
+                <span class="${pillClass}">${pillLabel}</span>
               </div>
               <div class="grid-2">
                 <div>
@@ -1059,7 +1303,7 @@
           </div>
         </div>
 
-        <button class="btn-primary" id="btnSave" onclick="submitUpdate()">儲存並同步至總表</button>
+        <button class="btn-primary save-btn" id="btnSave" onclick="submitUpdate()">${isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表'}</button>
       `;
 
       body.innerHTML = html;
@@ -1074,9 +1318,13 @@
 
       const card = document.getElementById(`metricCard_${idx}`);
       if (!card) return;
-      card.classList.remove('border-red', 'border-blue', 'border-green');
+      card.classList.remove('border-red', 'border-blue', 'border-green', 'border-zero');
       const mode = getItemColorMode(currentStore.items[idx]);
-      card.classList.add(mode === 'green' ? 'border-green' : (mode === 'blue' ? 'border-blue' : 'border-red'));
+      card.classList.add(
+        mode === 'green'
+          ? 'border-green'
+          : (mode === 'blue' ? 'border-blue' : (mode === 'zero' ? 'border-zero' : 'border-red'))
+      );
     }
 
     function closeEditor() {
@@ -1117,7 +1365,7 @@
         const res = await apiPost(payload);
         isSaving = false;
         btn.disabled = false;
-        btn.textContent = '儲存並同步至總表';
+        btn.textContent = isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表';
         if (!res.ok) return showToast(res.message || '寫入失敗');
 
         const rep = getCurrentReport();
@@ -1133,7 +1381,7 @@
       } catch (err) {
         isSaving = false;
         btn.disabled = false;
-        btn.textContent = '儲存並同步至總表';
+        btn.textContent = isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表';
         showToast('寫入錯誤：' + err.message);
       }
     }
@@ -1149,6 +1397,8 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      applyAdminUiState();
+
       const selRep = document.getElementById('selReport');
       REPORTS.forEach(r => {
         const opt = document.createElement('option');
