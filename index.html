@@ -300,6 +300,7 @@
     .b-warn { background: var(--warn-bg); color: var(--warn-text); }
     .b-err { background: var(--err-bg); color: var(--err-text); }
     .b-gray { background: #f3f4f6; color: #4b5563; }
+    .store-badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
     .store-meta {
       margin-top: 6px;
       font-size: 13px;
@@ -605,10 +606,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v24 統計圖片精準版';
+    const APP_BUILD = 'v25 多標籤版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v26_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v26_';
+    const LS_STORES_PREFIX = 'rdu_stores_v27_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v27_';
 
     const REPORTS = [
       {
@@ -1282,7 +1283,8 @@
           subArea: st.subArea,
           storeName: st.storeName,
           md: st.md,
-          status: st.status
+          status: st.status,
+          labels: st.labels
         }));
 
         const prevSerialized = JSON.stringify(allStores);
@@ -1343,22 +1345,25 @@
         if (!res.ok || !Array.isArray(res.stores) || getCurrentReport().value !== rep.value) return;
 
         const incoming = res.stores || [];
-        const statusMap = new Map(incoming.map(s => [s.sheet + '__' + s.mcsCode, s.status]));
+        const statusMap = new Map(incoming.map(s => [s.sheet + '__' + s.mcsCode, s]));
         let changed = false;
         let structureChanged = incoming.length !== allStores.length;
         let currentStoreExternallyChanged = false;
 
         allStores.forEach(st => {
-          const nextStatus = statusMap.get(st.sheet + '__' + st.mcsCode);
-          if (nextStatus === undefined) {
+          const nextEntry = statusMap.get(st.sheet + '__' + st.mcsCode);
+          if (nextEntry === undefined) {
             structureChanged = true;
             return;
           }
-          if (nextStatus === st.status) return;
+          const nextStatus = nextEntry.status;
+          const nextLabels = Array.isArray(nextEntry.labels) && nextEntry.labels.length ? nextEntry.labels : [nextStatus];
+          if (nextStatus === st.status && JSON.stringify(nextLabels) === JSON.stringify(getStoreLabels(st))) return;
           const isCurrentDirtyStore = currentStore && editorDirty &&
             currentStore.sheet === st.sheet && currentStore.mcsCode === st.mcsCode;
           if (isCurrentDirtyStore) return;
           st.status = nextStatus;
+          st.labels = nextLabels;
           changed = true;
           if (currentStore && currentStore.sheet === st.sheet && currentStore.mcsCode === st.mcsCode) {
             currentStoreExternallyChanged = true;
@@ -1442,6 +1447,24 @@
       });
     }
 
+    // 一間店可同時有多個狀態標籤（例如 RMS異常＋未完成）；舊快取只有 status 時退回單一標籤。
+    function getStoreLabels(st) {
+      if (st && Array.isArray(st.labels) && st.labels.length) return st.labels;
+      return st && st.status ? [st.status] : ['未回報'];
+    }
+
+    function statusBadgeClass(status) {
+      if (status === '開通完成') return 'b-ok';
+      if (status === '到貨完成') return 'b-info';
+      if (status === '未完成') return 'b-warn';
+      if (status === '無目標數') return 'b-gray';
+      return 'b-err';
+    }
+
+    function storeLabelsBadgesHtml(st) {
+      return getStoreLabels(st).map(lb => `<span class="badge ${statusBadgeClass(lb)}">${escapeHtml(lb)}</span>`).join('');
+    }
+
     function updateStatusChipCounts(baseList) {
       const counts = {
         'ALL': baseList.length,
@@ -1455,9 +1478,9 @@
         '無目標數': 0
       };
       baseList.forEach(st => {
-        if (counts.hasOwnProperty(st.status)) {
-          counts[st.status] += 1;
-        }
+        getStoreLabels(st).forEach(lb => {
+          if (counts.hasOwnProperty(lb)) counts[lb] += 1;
+        });
       });
 
       document.getElementById('chipALL').textContent = `全部 (${counts['ALL']})`;
@@ -1487,7 +1510,7 @@
       updateStatusChipCounts(searchMatched);
 
       const list = searchMatched.filter(st => {
-        if (statusFilter !== 'ALL' && st.status !== statusFilter) return false;
+        if (statusFilter !== 'ALL' && !getStoreLabels(st).includes(statusFilter)) return false;
         return true;
       });
 
@@ -1501,12 +1524,6 @@
 
       const frag = document.createDocumentFragment();
       list.forEach(st => {
-        let badgeClass = 'b-gray';
-        if (st.status === '開通完成') badgeClass = 'b-ok';
-        else if (st.status === '到貨完成') badgeClass = 'b-info';
-        else if (st.status === '未完成') badgeClass = 'b-warn';
-        else if (st.status === '未回報' || st.status === '未到貨' || st.status === '異常' || st.status === 'RMS異常') badgeClass = 'b-err';
-
         const div = document.createElement('div');
         div.className = 'store-card';
         div.onclick = () => openEditor(st.sheet, st.mcsCode);
@@ -1515,7 +1532,7 @@
             <div class="store-title">
               <span class="ch-tag">${escapeHtml(st.sheet)}</span>${escapeHtml(st.storeName || st.mcsCode)}
             </div>
-            <span class="badge ${badgeClass}">${escapeHtml(st.status)}</span>
+            <span class="store-badges">${storeLabelsBadgesHtml(st)}</span>
           </div>
           <div class="store-meta">
             CODE：${escapeHtml(st.mcsCode)} ｜ 區域：${escapeHtml(st.subArea || st.area || '-')} ｜ MD：${escapeHtml(st.md || '-')}
@@ -1597,13 +1614,15 @@
             items: currentStore.allItems || currentStore.items,
             note: currentStore.note,
             rmsError: currentStore.rmsError,
-            status: currentStore.status
+            status: currentStore.status,
+            labels: currentStore.labels
           });
           const after = JSON.stringify({
             items: res.store.allItems || res.store.items,
             note: res.store.note,
             rmsError: res.store.rmsError,
-            status: res.store.status
+            status: res.store.status,
+            labels: res.store.labels
           });
           if (before !== after) {
             renderEditorForm(res.store);
@@ -1694,24 +1713,34 @@
       return reasons.length ? '（' + reasons.join('；') + '）' : '';
     }
 
-    function estimateLocalStoreStatus(items, rmsError) {
+    function estimateLocalStoreLabels(items, rmsError) {
       const list = Array.isArray(items) ? items : [];
+      const labels = [];
       const errStr = String(rmsError || '').trim();
-      if (errStr) return 'RMS異常';
+      if (errStr) labels.push('RMS異常');
 
       let hasPositiveTarget = false;
+      let abnormal = false;
       for (let i = 0; i < list.length; i++) {
         const t = parseNumOrNull(list[i].target);
         if (t !== null && t > 0) {
           hasPositiveTarget = true;
         } else if (hasAnyZeroTargetFilledFrontend(list[i].arrival) || hasAnyZeroTargetFilledFrontend(list[i].rms)) {
           // 無目標數的機型，到貨或 RMS 只要填了數字、文字或全形字即為異常。
-          return '異常';
+          abnormal = true;
         }
       }
+      for (let i = 0; i < list.length; i++) {
+        const t = parseNumOrNull(list[i].target);
+        if (t !== null && t > 0 && (isAbnormalFieldFrontend(list[i].arrival) || isAbnormalFieldFrontend(list[i].rms))) {
+          abnormal = true;
+        }
+      }
+      if (abnormal) labels.push('異常');
 
       if (!hasPositiveTarget) {
-        return '無目標數';
+        labels.push('無目標數');
+        return labels;
       }
 
       let anyArr = false;
@@ -1723,11 +1752,9 @@
       for (let i = 0; i < list.length; i++) {
         const t = parseNumOrNull(list[i].target);
         if (t === null || t <= 0) continue;
-        if (isAbnormalFieldFrontend(list[i].arrival) || isAbnormalFieldFrontend(list[i].rms)) {
-          return '異常';
-        }
-        const aNum = parseNumOrNull(list[i].arrival);
-        const rNum = parseNumOrNull(list[i].rms);
+        // 到貨／RMS 的全形字、文字屬異常，不計為正常數字（進度只看半形數字）。
+        const aNum = isAbnormalFieldFrontend(list[i].arrival) ? null : parseNumOrNull(list[i].arrival);
+        const rNum = isAbnormalFieldFrontend(list[i].rms) ? null : parseNumOrNull(list[i].rms);
         if (aNum !== null) {
           anyArr = true;
           if (aNum !== 0) allArrZero = false;
@@ -1739,10 +1766,16 @@
         if (rNum === null || rNum !== t) allRmsDone = false;
       }
 
-      if (allArrDone) return allRmsDone ? '開通完成' : '到貨完成';
-      if (anyArr && allArrZero) return '未到貨';
-      if (anyArr || anyRms) return '未完成';
-      return '未回報';
+      if (allArrDone) labels.push(allRmsDone ? '開通完成' : '到貨完成');
+      else if (anyArr && allArrZero) labels.push('未到貨');
+      else if (anyArr || anyRms) labels.push('未完成');
+      else labels.push('未回報');
+      return labels;
+    }
+
+    function estimateLocalStoreStatus(items, rmsError) {
+      const labels = estimateLocalStoreLabels(items, rmsError);
+      return labels.length ? labels[0] : '未回報';
     }
 
     function renderEditorForm(st) {
@@ -1777,10 +1810,11 @@
           });
       }
 
-      currentStore.status = estimateLocalStoreStatus(rawAllItems, currentStore.rmsError);
+      currentStore.labels = estimateLocalStoreLabels(rawAllItems, currentStore.rmsError);
+      currentStore.status = currentStore.labels.length ? currentStore.labels[0] : '未回報';
       const listIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
-      if (listIdx !== -1 && allStores[listIdx].status !== currentStore.status) {
-        allStores[listIdx] = Object.assign({}, allStores[listIdx], { status: currentStore.status });
+      if (listIdx !== -1 && (allStores[listIdx].status !== currentStore.status || JSON.stringify(getStoreLabels(allStores[listIdx])) !== JSON.stringify(currentStore.labels))) {
+        allStores[listIdx] = Object.assign({}, allStores[listIdx], { status: currentStore.status, labels: currentStore.labels });
         saveReportStoresToCache(getCurrentReport().value, allStores);
         renderStores();
       }
@@ -1793,7 +1827,7 @@
             報表：<strong>${escapeHtml(rep.label)}</strong> ｜ 通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong>
           </div>
           <div style="font-size:13px;color:#6b7280;margin-top:4px;">
-            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong id="edStatusLabel">${escapeHtml(currentStore.status)}</strong><span id="edStatusReason">${escapeHtml(getLocalStoreStatusReason(rawAllItems, currentStore.rmsError))}</span>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
+            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<span id="edStatusLabel">${storeLabelsBadgesHtml(currentStore)}</span><span id="edStatusReason">${escapeHtml(getLocalStoreStatusReason(rawAllItems, currentStore.rmsError))}</span>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
           </div>
         </div>
       `;
@@ -1931,16 +1965,18 @@
     function updateEditorStatusLabel() {
       if (!currentStore) return;
       const rmsErrVal = document.getElementById('edRmsErr')?.value ?? currentStore.rmsError ?? '';
-      const status = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
+      const labels = estimateLocalStoreLabels(currentStore.items, rmsErrVal);
+      const status = labels.length ? labels[0] : '未回報';
+      currentStore.labels = labels;
       currentStore.status = status;
       const label = document.getElementById('edStatusLabel');
-      if (label) label.textContent = status;
+      if (label) label.innerHTML = storeLabelsBadgesHtml(currentStore);
       const reasonEl = document.getElementById('edStatusReason');
-      if (reasonEl) reasonEl.textContent = (status === '異常' || status === 'RMS異常') ? getLocalStoreStatusReason(currentStore.items, rmsErrVal) : '';
+      if (reasonEl) reasonEl.textContent = (labels.includes('異常') || labels.includes('RMS異常')) ? getLocalStoreStatusReason(currentStore.items, rmsErrVal) : '';
 
       const idx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
-      if (idx !== -1 && allStores[idx].status !== status) {
-        allStores[idx] = Object.assign({}, allStores[idx], { status });
+      if (idx !== -1 && (allStores[idx].status !== status || JSON.stringify(getStoreLabels(allStores[idx])) !== JSON.stringify(labels))) {
+        allStores[idx] = Object.assign({}, allStores[idx], { status, labels });
         saveReportStoresToCache(getCurrentReport().value, allStores);
         if (!isEditorOpen()) renderStores();
       }
@@ -1971,7 +2007,8 @@
 
       const noteVal = document.getElementById('edNote')?.value ?? currentStore.note ?? '';
       const rmsErrVal = document.getElementById('edRmsErr')?.value ?? currentStore.rmsError ?? '';
-      const status = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
+      const labels = estimateLocalStoreLabels(currentStore.items, rmsErrVal);
+      const status = labels.length ? labels[0] : '未回報';
       const compactItems = currentStore.items.map(x => {
         const itemObj = {
           key: x.key,
@@ -1994,6 +2031,7 @@
       });
       const detailBase = JSON.parse(JSON.stringify(Object.assign({}, currentStore, {
         status,
+        labels,
         note: noteVal,
         rmsError: rmsErrVal,
         items: currentStore.items,
@@ -2009,6 +2047,7 @@
         admin: isAdminAuthenticated,
         report: getCurrentReport(),
         status,
+        labels,
         detailBase
       };
     }
@@ -2054,8 +2093,8 @@
         const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
         if (idx !== -1) {
           prevStatus = allStores[idx].status;
-          if (prevStatus !== snapshot.status) {
-            allStores[idx] = Object.assign({}, allStores[idx], { status: snapshot.status });
+          if (prevStatus !== snapshot.status || JSON.stringify(getStoreLabels(allStores[idx])) !== JSON.stringify(snapshot.labels)) {
+            allStores[idx] = Object.assign({}, allStores[idx], { status: snapshot.status, labels: snapshot.labels });
             saveReportStoresToCache(rep.value, allStores);
             renderStores();
           }
@@ -2080,8 +2119,9 @@
         }
         if (getCurrentReport().value === rep.value && res.status) {
           const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
-          if (idx !== -1 && allStores[idx].status !== res.status) {
-            allStores[idx] = Object.assign({}, allStores[idx], { status: res.status });
+          const resLabels = Array.isArray(res.labels) && res.labels.length ? res.labels : [res.status];
+          if (idx !== -1 && (allStores[idx].status !== res.status || JSON.stringify(getStoreLabels(allStores[idx])) !== JSON.stringify(resLabels))) {
+            allStores[idx] = Object.assign({}, allStores[idx], { status: res.status, labels: resLabels });
             saveReportStoresToCache(rep.value, allStores);
             renderStores();
           }
@@ -2556,6 +2596,9 @@
       return tableBottom;
     }
 
+    let statsImageUrl = null;
+    let statsImageName = '';
+
     function exportStatsImage() {
       const model = (statsData && statsData.models.find(m => m.model === statsModel)) || (statsData && statsData.models[0]);
       if (!model || !Array.isArray(model.groups) || model.groups.length === 0) {
@@ -2645,8 +2688,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v24') {
-          showToast('後端尚未更新至 v24，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v25') {
+          showToast('後端尚未更新至 v25，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
