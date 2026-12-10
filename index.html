@@ -383,6 +383,7 @@
 
   <script>
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
+    const AUTO_SYNC_INTERVAL_MS = 15000;
 
     const REPORTS = [
       {
@@ -418,8 +419,8 @@
     let deferredPrompt = null;
     let activeLoadToken = 0;
     let isSaving = false;
+    let isBackgroundSyncing = false;
 
-    // 報表切換時暫存各報表最近成功載入的清單，切回來可先秒開再背景更新
     const reportStoresCache = new Map();
 
     (function initServiceWorkerAutoUpdate() {
@@ -760,13 +761,18 @@
       loadAllStoresForCurrentReport(shouldBust, {});
     }
 
-    async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null) {
-      const token = forcedToken || ++activeLoadToken;
+    async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null, isAutoSync = false) {
+      if (isAutoSync && isBackgroundSyncing) return;
+      const token = forcedToken || activeLoadToken;
       const rep = getCurrentReport();
       const hadExistingStores = allStores.length > 0;
-      document.getElementById('lblCount').textContent = hadExistingStores
-        ? '背景更新店家清單中...'
-        : '查詢店家清單中...';
+
+      if (!isAutoSync) {
+        document.getElementById('lblCount').textContent = hadExistingStores
+          ? '背景更新店家清單中...'
+          : '查詢店家清單中...';
+      }
+      if (isAutoSync) isBackgroundSyncing = true;
 
       try {
         const res = await apiGet({
@@ -778,23 +784,51 @@
           bust: bustCache ? '1' : '0'
         });
         if (token !== activeLoadToken) return;
-        if (!res.ok) return showToast(res.message || '查詢失敗');
+        if (!res.ok) {
+          if (!isAutoSync) showToast(res.message || '查詢失敗');
+          return;
+        }
 
-        allStores = res.stores || [];
+        const nextStores = res.stores || [];
+        const prevSerialized = JSON.stringify(allStores);
+        const nextSerialized = JSON.stringify(nextStores);
+
+        allStores = nextStores;
         reportStoresCache.set(rep.value, allStores);
-        syncAllFilterOptions(preferred);
-        savePrefs();
-        renderStores();
+
+        if (!isAutoSync || prevSerialized !== nextSerialized) {
+          syncAllFilterOptions(preferred);
+          savePrefs();
+          renderStores();
+        }
       } catch (err) {
         if (token !== activeLoadToken) return;
-        if (hadExistingStores) {
-          renderStores();
-        } else {
-          document.getElementById('lblCount').textContent = '連線逾時或失敗，請按重新整理';
+        if (!isAutoSync) {
+          if (hadExistingStores) {
+            renderStores();
+          } else {
+            document.getElementById('lblCount').textContent = '連線逾時或失敗，請按重新整理';
+          }
+          showToast('錯誤：' + err.message);
         }
-        showToast('錯誤：' + err.message);
+      } finally {
+        if (isAutoSync) isBackgroundSyncing = false;
       }
     }
+
+    setInterval(() => {
+      const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
+      if (document.visibilityState === 'visible' && !modalOpen && !isSaving) {
+        loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
+      }
+    }, AUTO_SYNC_INTERVAL_MS);
+
+    document.addEventListener('visibilitychange', () => {
+      const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
+      if (document.visibilityState === 'visible' && !modalOpen && !isSaving) {
+        loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
+      }
+    });
 
     function setStatusFilter(mode) {
       statusFilter = mode;
@@ -1065,7 +1099,6 @@
         currentStore.items[idx][field] = inp.value;
       });
 
-      // 只送出有變動或有填寫的項目，減少 POST 傳輸大小
       const compactItems = currentStore.items.map(x => ({
         key: x.key,
         arrival: String(x.arrival ?? '').trim(),
@@ -1136,7 +1169,8 @@
         selRep.value = REPORTS[0].value;
       }
 
-      loadAllStoresForCurrentReport(false, pref);
+      activeLoadToken++;
+      loadAllStoresForCurrentReport(false, pref, activeLoadToken, false);
     });
   </script>
 </body>
