@@ -537,7 +537,7 @@
 
   <div id="editorModal">
     <div class="modal-head">
-      <button class="btn-secondary" onclick="closeEditor()">← 返回清單</button>
+      <button class="btn-secondary" onclick="closeEditor()">← 返回</button>
       <div style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="edTitle"></div>
       <div style="width:60px;"></div>
     </div>
@@ -552,10 +552,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v13 唯讀即時更新版';
+    const APP_BUILD = 'v14 唯讀空白呈現版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v15_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v15_';
+    const LS_STORES_PREFIX = 'rdu_stores_v16_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v16_';
 
     const REPORTS = [
       {
@@ -1747,11 +1747,11 @@
                 <div class="grid-2">
                   <div>
                     <label>到貨數</label>
-                    <input type="text" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" readonly placeholder="—" />
+                    <input type="text" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" readonly placeholder="" />
                   </div>
                   <div>
                     <label>RMS 開通數</label>
-                    <input type="text" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" readonly placeholder="—" />
+                    <input type="text" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" readonly placeholder="" />
                   </div>
                 </div>
               </div>
@@ -1765,11 +1765,11 @@
         <div class="panel">
           <div style="margin-bottom:10px;">
             <label for="edNote">備註</label>
-            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="${isAdminAuthenticated ? '輸入現場狀況或備註...' : '—'}" ${readOnlyAttr} oninput="onEditorTextInput()" />
+            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="${isAdminAuthenticated ? '輸入現場狀況或備註...' : ''}" ${readOnlyAttr} oninput="onEditorTextInput()" />
           </div>
           <div>
             <label for="edRmsErr">RMS 異常備註（異常請填 V）</label>
-            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="${isAdminAuthenticated ? '若 RMS 異常請輸入 V' : '—'}" ${readOnlyAttr} oninput="onEditorTextInput()" />
+            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="${isAdminAuthenticated ? '若 RMS 異常請輸入 V' : ''}" ${readOnlyAttr} oninput="onEditorTextInput()" />
           </div>
         </div>
 
@@ -2095,8 +2095,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v13') {
-          showToast('後端尚未更新至 v13，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v14') {
+          showToast('後端尚未更新至 v14，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
