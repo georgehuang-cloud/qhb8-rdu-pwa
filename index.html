@@ -587,6 +587,16 @@
     <div class="container" id="statsBody"></div>
   </div>
 
+  <div id="statsImagePreviewModal" style="display:none; position:fixed; inset:0; z-index:100; background:rgba(0,0,0,0.85); overflow:auto; padding:16px; box-sizing:border-box;" onclick="if(event.target===this) closeStatsImagePreview()">
+    <div style="max-width:680px; margin:0 auto;">
+      <img id="statsImagePreviewImg" alt="統計圖片預覽" style="width:100%; display:block; background:#ffffff;" />
+      <div style="display:flex; gap:8px; margin-top:12px;">
+        <button class="btn-tool" type="button" onclick="downloadStatsImage()" style="flex:1; background:#16a34a; color:#ffffff; border-color:#16a34a; padding:10px;">下載圖片</button>
+        <button class="btn-tool" type="button" onclick="closeStatsImagePreview()" style="flex:1; padding:10px;">關閉</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -595,10 +605,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v22 統計產出圖片版';
+    const APP_BUILD = 'v23 統計圖片預覽版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v24_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v24_';
+    const LS_STORES_PREFIX = 'rdu_stores_v25_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v25_';
 
     const REPORTS = [
       {
@@ -2375,44 +2385,68 @@
       });
     }
 
+    // 字體自動縮放：文字太長就縮小，直到放得進欄寬，保證不被表格吃掉。
+    const STATS_IMG_FONT_FAMILY = 'Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+    function fitFontForWidth(ctx, text, bold, basePx, minPx, maxWidth) {
+      let px = basePx;
+      while (px > minPx) {
+        ctx.font = (bold ? 'bold ' : '') + px + 'px ' + STATS_IMG_FONT_FAMILY;
+        if (ctx.measureText(text).width <= maxWidth) break;
+        px -= 1;
+      }
+      return (bold ? 'bold ' : '') + px + 'px ' + STATS_IMG_FONT_FAMILY;
+    }
+    function fitRichLinePx(ctx, segments, minPx, maxWidth) {
+      const widths = segments.map(seg => { ctx.font = seg.font; return ctx.measureText(seg.t).width; });
+      const total = widths.reduce((a, b) => a + b, 0);
+      if (total <= maxWidth) return;
+      const factor = maxWidth / total;
+      segments.forEach(seg => {
+        const m = seg.font.match(/(\d+)px/);
+        const px = Math.max(minPx, Math.floor(parseInt(m[1], 10) * factor));
+        seg.font = seg.font.replace(/\d+px/, px + 'px');
+      });
+    }
+
     function drawStatsImageBlock(ctx, y, modelName, dateStr, dateShort, group, isFirst, padX, colWidths, rowH, headerH, titleH, subH) {
-      const fontTitle = 'bold 20px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const fontSub = 'bold 15px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const fontHead = 'bold 13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const fontCell = '13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
-      const fontCellBold = 'bold 13px Arial, "PingFang TC", "Microsoft JhengHei", sans-serif';
+      const fontSubBase = 'bold 12px ' + STATS_IMG_FONT_FAMILY;
+      const fontHeadBase = 'bold 12px ' + STATS_IMG_FONT_FAMILY;
+      const fontCellBase = '12px ' + STATS_IMG_FONT_FAMILY;
+      const fontCellBoldBase = 'bold 12px ' + STATS_IMG_FONT_FAMILY;
       const totalW = colWidths.reduce((a, b) => a + b, 0);
 
-      // 標題列：第一個區塊帶紅色日期，其餘只有藍色標題。
+      // 標題列：第一個區塊帶紅色日期，其餘只有藍色標題；太長自動縮小。
       const titleSegs = isFirst
-        ? [{ t: dateStr + ' ', color: '#ff0000', font: fontTitle }, { t: modelName + ' RDU到貨/上展進度回報', color: '#0000ff', font: fontTitle }]
-        : [{ t: modelName + ' RDU到貨/上展進度回報', color: '#0000ff', font: fontTitle }];
+        ? [{ t: dateStr + ' ', color: '#ff0000', font: 'bold 12px ' + STATS_IMG_FONT_FAMILY }, { t: modelName + ' ', color: '#0000ff', font: 'bold 14px ' + STATS_IMG_FONT_FAMILY }, { t: 'RDU到貨/上展進度回報', color: '#0000ff', font: 'bold 12px ' + STATS_IMG_FONT_FAMILY }]
+        : [{ t: modelName + ' ', color: '#0000ff', font: 'bold 14px ' + STATS_IMG_FONT_FAMILY }, { t: 'RDU到貨/上展進度回報', color: '#0000ff', font: 'bold 12px ' + STATS_IMG_FONT_FAMILY }];
+      fitRichLinePx(ctx, titleSegs, 10, totalW);
       drawRichLine(ctx, titleSegs, padX, y + titleH / 2);
 
       // 副標列：ALL 後接 S Shop / OPT 的上展率；S Shop / OPT 後接各通路的上展率（無資料的通路不列）。
-      const subSegs = [{ t: group.name + ':', color: '#0000ff', font: fontSub }];
+      const subSegs = [{ t: group.name + ':', color: '#0000ff', font: fontSubBase }];
       if (group.name === 'ALL') {
         const ss = group.rows.find(r => r.channel === 'S Shop');
         const opt = group.rows.find(r => r.channel === 'OPT');
         if (ss) {
-          subSegs.push({ t: ' S Shop上展率 ', color: '#000000', font: fontSub });
-          subSegs.push({ t: formatStatsPct(ss.rate), color: statsImagePctColor(ss.rate), font: fontSub });
+          subSegs.push({ t: ' S Shop上展率 ', color: '#000000', font: fontSubBase });
+          subSegs.push({ t: formatStatsPct(ss.rate), color: statsImagePctColor(ss.rate), font: fontSubBase });
         }
         if (opt) {
-          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSub });
-          subSegs.push({ t: 'OPT上展率 ', color: '#000000', font: fontSub });
-          subSegs.push({ t: formatStatsPct(opt.rate), color: statsImagePctColor(opt.rate), font: fontSub });
+          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSubBase });
+          subSegs.push({ t: 'OPT上展率 ', color: '#000000', font: fontSubBase });
+          subSegs.push({ t: formatStatsPct(opt.rate), color: statsImagePctColor(opt.rate), font: fontSubBase });
         }
       } else {
         group.rows.filter(r => r.channel !== '總計' && r.rate !== null && r.rate !== undefined).forEach(r => {
-          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSub });
-          subSegs.push({ t: r.channel + ' ', color: '#000000', font: fontSub });
-          subSegs.push({ t: formatStatsPct(r.rate), color: statsImagePctColor(r.rate), font: fontSub });
+          subSegs.push({ t: ' ◆ ', color: '#000000', font: fontSubBase });
+          subSegs.push({ t: r.channel + ' ', color: '#000000', font: fontSubBase });
+          subSegs.push({ t: formatStatsPct(r.rate), color: statsImagePctColor(r.rate), font: fontSubBase });
         });
       }
+      fitRichLinePx(ctx, subSegs, 10, totalW);
       drawRichLine(ctx, subSegs, padX, y + titleH + subH / 2);
 
-      // 表格。
+      // 表格：9 欄（通路＋8 個數據欄），旁邊不再有機型欄；機型名畫在表頭最右邊。
       const tableY = y + titleH + subH;
       const tableH = headerH + group.rows.length * rowH;
       ctx.fillStyle = '#000000';
@@ -2422,14 +2456,29 @@
         { t: '到貨門市', color: '#ffffff' }, { t: 'coverage', color: '#ffffff' },
         { t: '實現目標', color: '#ffffff' }, { t: '到貨數', color: '#ffffff' },
         { t: '上展率', color: '#ffffff' }, { t: 'RMS數', color: '#ffffff' },
-        { t: 'RMS率', color: '#ffffff' }, { t: modelName, color: '#0000ff' }
+        { t: 'RMS率', color: '#ffffff' }
       ];
-      let cx = padX;
       ctx.textAlign = 'center';
+      let cx = padX;
+      // 機型名：畫在表頭最右邊，預留寬度給「RMS率」，兩者不重疊。
+      ctx.font = fontHeadBase;
+      const modelW = ctx.measureText(modelName).width;
+      const modelReserve = modelW + 10;
       headers.forEach((h, i) => {
-        ctx.font = fontHead;
-        ctx.fillStyle = h.color;
-        ctx.fillText(h.t, cx + colWidths[i] / 2, tableY + headerH / 2);
+        if (i === headers.length - 1) {
+          ctx.font = fitFontForWidth(ctx, h.t, true, 12, 10, colWidths[i] - modelReserve);
+          ctx.fillStyle = h.color;
+          ctx.fillText(h.t, cx + (colWidths[i] - modelReserve) / 2, tableY + headerH / 2);
+          ctx.font = fontHeadBase;
+          ctx.fillStyle = '#0000ff';
+          ctx.textAlign = 'right';
+          ctx.fillText(modelName, padX + totalW - 4, tableY + headerH / 2);
+          ctx.textAlign = 'center';
+        } else {
+          ctx.font = fitFontForWidth(ctx, h.t, true, 12, 10, colWidths[i] - 4);
+          ctx.fillStyle = h.color;
+          ctx.fillText(h.t, cx + colWidths[i] / 2, tableY + headerH / 2);
+        }
         cx += colWidths[i];
       });
       const keys = ['stores', 'arrived', 'coverage', 'target', 'arrival', 'rate', 'rms', 'rmsRate'];
@@ -2438,14 +2487,16 @@
         const isTotal = r.channel === '總計';
         ctx.fillStyle = isTotal ? '#ffe699' : (ri % 2 === 0 ? '#ffffff' : '#fff2cc');
         ctx.fillRect(padX, ry, totalW, rowH);
-        ctx.font = isTotal ? fontCellBold : fontCell;
+        ctx.font = fitFontForWidth(ctx, r.channel, isTotal, 12, 10, colWidths[0] - 4);
         ctx.fillStyle = '#000000';
         ctx.fillText(r.channel, padX + colWidths[0] / 2, ry + rowH / 2);
         let ccx = padX + colWidths[0];
         keys.forEach((key, ki) => {
           const v = key === 'coverage' ? r.coverage : key === 'rate' ? r.rate : key === 'rmsRate' ? r.rmsRate : null;
+          const cellText = statsImageCellText(r, key);
+          ctx.font = fitFontForWidth(ctx, cellText, isTotal, 12, 10, colWidths[ki + 1] - 4);
           ctx.fillStyle = (key === 'coverage' || key === 'rate' || key === 'rmsRate') ? statsImagePctColor(v) : '#000000';
-          ctx.fillText(statsImageCellText(r, key), ccx + colWidths[ki + 1] / 2, ry + rowH / 2);
+          ctx.fillText(cellText, ccx + colWidths[ki + 1] / 2, ry + rowH / 2);
           ccx += colWidths[ki + 1];
         });
       });
@@ -2472,6 +2523,9 @@
       return tableY + tableH;
     }
 
+    let statsImageUrl = '';
+    let statsImageName = '';
+
     function exportStatsImage() {
       const model = (statsData && statsData.models.find(m => m.model === statsModel)) || (statsData && statsData.models[0]);
       if (!model || !Array.isArray(model.groups) || model.groups.length === 0) {
@@ -2483,8 +2537,8 @@
         const dateStr = m + '/' + d + '(' + wd + ')';
         const dateShort = m + '/' + d;
         const scale = 2;
-        const W = 600, padX = 10;
-        const colWidths = [108, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 36];
+        const W = 640, padX = 10;
+        const colWidths = [112, 63.5, 63.5, 63.5, 63.5, 63.5, 63.5, 63.5, 63.5];
         const rowH = 26, headerH = 28, titleH = 28, subH = 24, gap = 16;
         const blockH = model.groups.map(g => titleH + subH + headerH + g.rows.length * rowH);
         const H = 10 + blockH.reduce((a, b) => a + b, 0) + gap * (model.groups.length - 1) + 12;
@@ -2502,19 +2556,30 @@
         });
         canvas.toBlob(function (blob) {
           if (!blob) { showToast('圖片產出失敗'); return; }
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = model.model + '_RDU到貨上展進度_' + m + '-' + d + '.png';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(url), 5000);
-          showToast('圖片已下載');
+          if (statsImageUrl) URL.revokeObjectURL(statsImageUrl);
+          statsImageUrl = URL.createObjectURL(blob);
+          statsImageName = model.model + '_RDU到貨上展進度_' + m + '-' + d + '.png';
+          document.getElementById('statsImagePreviewImg').src = statsImageUrl;
+          document.getElementById('statsImagePreviewModal').style.display = 'block';
         }, 'image/png');
       } catch (err) {
         showToast('圖片產出失敗');
       }
+    }
+
+    function downloadStatsImage() {
+      if (!statsImageUrl) { showToast('請先按產出圖片'); return; }
+      const a = document.createElement('a');
+      a.href = statsImageUrl;
+      a.download = statsImageName || 'RDU統計.png';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('圖片已下載');
+    }
+
+    function closeStatsImagePreview() {
+      document.getElementById('statsImagePreviewModal').style.display = 'none';
     }
 
     async function submitUpdate() {
@@ -2545,8 +2610,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v22') {
-          showToast('後端尚未更新至 v22，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v23') {
+          showToast('後端尚未更新至 v23，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
