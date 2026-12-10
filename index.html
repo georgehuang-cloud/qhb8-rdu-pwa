@@ -606,10 +606,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v25 多標籤版';
+    const APP_BUILD = 'v27 進度摘要版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v27_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v27_';
+    const LS_STORES_PREFIX = 'rdu_stores_v29_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v29_';
 
     const REPORTS = [
       {
@@ -2211,6 +2211,7 @@
     let statsData = null;
     let statsModel = '';
     let statsUnarrivedChannel = 'ALL';
+    let statsUnarrivedHideDetails = false;
     let statsUnarrivedCache = {};
     let statsLoading = false;
 
@@ -2287,6 +2288,92 @@
       renderStatsUnarrived();
     }
 
+    // 進度回報摘要：純文字格式，可直接貼到 WhatsApp。
+    // 格式：
+    // 12/10（四）
+    // Q8 RDU到貨/上展進度回報
+    // 👉 ALL：
+    // ◆ S Shop上展率 32%
+    // ◆ OPT上展率 5%
+    // 👉 S Shop：
+    // ◆ SES 55% ...
+    // 👉 OPT：
+    // ◆ CHT_SENAO 5% ...
+    // 上展率為「-」的通路不列入。
+    function buildStatsSummary(model) {
+      const tp = taipeiTodayParts();
+      const lines = [];
+      lines.push(tp.m + '/' + tp.d + '(' + tp.wd + ')');
+      lines.push(model.model + ' RDU到貨/上展進度回報');
+      const byName = {};
+      model.groups.forEach(g => { byName[g.name] = g; });
+      const all = byName['ALL'];
+      if (all) {
+        const sub = [];
+        const ss = all.rows.find(r => r.channel === 'S Shop');
+        const opt = all.rows.find(r => r.channel === 'OPT');
+        if (ss && isFinite(ss.rate)) sub.push('◆ S Shop上展率 ' + formatStatsPct(ss.rate));
+        if (opt && isFinite(opt.rate)) sub.push('◆ OPT上展率 ' + formatStatsPct(opt.rate));
+        if (sub.length) {
+          lines.push('👉 ALL：');
+          lines.push.apply(lines, sub);
+        }
+      }
+      ['S Shop', 'OPT'].forEach(gn => {
+        const g = byName[gn];
+        if (!g) return;
+        const items = g.rows
+          .filter(r => r.channel !== '總計' && r.rate !== null && r.rate !== undefined && isFinite(r.rate))
+          .map(r => '◆ ' + r.channel + ' ' + formatStatsPct(r.rate));
+        if (!items.length) return;
+        lines.push('👉 ' + gn + '：');
+        lines.push.apply(lines, items);
+      });
+      return lines.join('\n');
+    }
+
+    function copyStatsSummary() {
+      const el = document.getElementById('statsSummaryText');
+      const text = el ? el.textContent : '';
+      if (!text) { showToast('沒有可複製的摘要'); return; }
+      copyTextToClipboard(text);
+    }
+
+    function copyTextToClipboard(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          showToast('已複製，可直接貼到 WhatsApp');
+        }).catch(() => { copyTextFallback(text); });
+      } else {
+        copyTextFallback(text);
+      }
+    }
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('已複製，可直接貼到 WhatsApp');
+      } catch (e) {
+        showToast('複製失敗，請手動選取文字複製');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // 未到貨名單一鍵顯示／隱藏店家後面的 CODE、MD、目標數，
+    // 隱藏後每行只剩店名，方便直接複製店家。
+    function toggleUnarrivedDetails() {
+      statsUnarrivedHideDetails = !statsUnarrivedHideDetails;
+      const btn = document.getElementById('btnToggleUnarrivedDetails');
+      if (btn) btn.textContent = statsUnarrivedHideDetails ? '顯示 CODE／MD／目標' : '隱藏 CODE／MD／目標';
+      renderStatsUnarrived();
+    }
+
     function gradeVal(grades, key) {
       if (!grades) return '—';
       const v = grades[key];
@@ -2330,6 +2417,7 @@
         return;
       }
       statsModel = model.model;
+      const summaryText = buildStatsSummary(model);
       const tabsHtml = statsData.models.map(m => `
         <button class="chip-btn ${m.model === statsModel ? 'chip-arr-done stats-model-tab active' : 'chip-neutral stats-model-tab'}" onclick="setStatsModel('${escapeAttr(m.model)}')">${escapeHtml(m.model)}（未到貨 ${m.unarrivedCount} 家）</button>`).join('');
       body.innerHTML = `
@@ -2346,7 +2434,18 @@
           ${model.groups.map(g => renderStatsTable(g)).join('')}
         </div>
         <div class="panel">
-          <div style="font-weight:700; margin-bottom:8px;">未到貨門市名單</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <div style="font-weight:700;">進度回報摘要</div>
+            <button class="btn-tool" type="button" onclick="copyStatsSummary()">複製摘要</button>
+          </div>
+          <div style="font-size:12px; color:#6b7280; margin-top:4px;">可直接貼到 WhatsApp</div>
+          <pre id="statsSummaryText" style="white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:14px; line-height:1.6; margin:10px 0 0;">${escapeHtml(summaryText)}</pre>
+        </div>
+        <div class="panel">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+            <div style="font-weight:700;">未到貨門市名單</div>
+            <button id="btnToggleUnarrivedDetails" class="btn-tool" type="button" onclick="toggleUnarrivedDetails()">${statsUnarrivedHideDetails ? '顯示 CODE／MD／目標' : '隱藏 CODE／MD／目標'}</button>
+          </div>
           <label for="selStatsUnarrivedChannel">通路</label>
           <select id="selStatsUnarrivedChannel" onchange="setStatsUnarrivedChannel(this.value)">
             <option value="ALL">全部通路</option>
@@ -2379,7 +2478,7 @@
       }
       listEl.innerHTML = `<div style="font-size:13px; color:#6b7280; margin-bottom:8px;">共 ${data.total} 家未到貨</div>` + data.groups.map(g => `
         <div style="font-weight:700; font-size:14px; margin:10px 0 4px;">${escapeHtml(g.channel)}（${g.count} 家）</div>
-        ${g.stores.map(s => `<div style="font-size:14px; padding:4px 0; border-bottom:1px solid #f3f4f6;">${escapeHtml(s.storeName || s.mcsCode)} <span style="color:#6b7280; font-size:12px;">${escapeHtml(s.mcsCode)}｜${escapeHtml(s.md || '')}｜目標 ${s.target}</span></div>`).join('')}`).join('');
+        ${g.stores.map(s => `<div style="font-size:14px; padding:4px 0; border-bottom:1px solid #f3f4f6;">${escapeHtml(s.storeName || s.mcsCode)}${statsUnarrivedHideDetails ? '' : ` <span style="color:#6b7280; font-size:12px;">${escapeHtml(s.mcsCode)}｜${escapeHtml(s.md || '')}｜目標 ${s.target}</span>`}</div>`).join('')}`).join('');
     }
 
     // ---------- 統計圖片產出 ----------
@@ -2515,16 +2614,20 @@
       drawRichLine(ctx, subSegs, padX, cy + subH / 2);
       cy += subH;
 
-      // 黑底列：群組名白字靠左、機型白字靠右
+      // 黑底列：群組名白字置中於第一欄（日期欄）上方；
+      // 機型白字置中於「實現目標」的「目標」上方（即該欄標題後半段的中心）。
+      const targetHeaderFont = fitFontForWidth(ctx, '實現目標', true, 12, 10, colWidths[4] + 2);
+      ctx.font = targetHeaderFont;
+      const targetTextW = ctx.measureText('實現目標').width;
+      const targetColCenter = tableX + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3] + colWidths[4] / 2;
+      const modelCenterX = targetColCenter + targetTextW / 4;
       ctx.fillStyle = '#000000';
       ctx.fillRect(tableX, cy, totalW, barH);
       ctx.font = fontBold12;
       ctx.fillStyle = '#ffffff';
-      ctx.textAlign = 'left';
-      ctx.fillText(group.name, tableX + 8, cy + barH / 2);
-      ctx.textAlign = 'right';
-      ctx.fillText(modelName, tableX + totalW - 8, cy + barH / 2);
       ctx.textAlign = 'center';
+      ctx.fillText(group.name, tableX + colWidths[0] / 2, cy + barH / 2);
+      ctx.fillText(modelName, modelCenterX, cy + barH / 2);
       cy += barH;
 
       // 表頭第二列：第一格白底紅字日期，其餘淺綠底黑字
@@ -2688,8 +2791,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v25') {
-          showToast('後端尚未更新至 v25，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v27') {
+          showToast('後端尚未更新至 v27，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
