@@ -512,7 +512,7 @@
 
     <div class="summary-bar">
       <span id="lblCount">載入中...</span>
-      <span id="lblHint">點選店家卡片填寫（v4 快速同步版）</span>
+      <span id="lblHint">點選店家卡片填寫（v5 全形異常修正版）</span>
     </div>
 
     <div id="storeList"></div>
@@ -552,7 +552,7 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v4 快速同步版';
+    const APP_BUILD = 'v5 全形異常修正版';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -1277,7 +1277,7 @@
           sheet: 'ALL',
           bust: '0'
         }, { timeoutMs: 10000, retries: 0 });
-        if (!res.ok || getCurrentReport().value !== rep.value) return;
+        if (!res.ok || !Array.isArray(res.stores) || getCurrentReport().value !== rep.value) return;
 
         const incoming = res.stores || [];
         const statusMap = new Map(incoming.map(s => [s.sheet + '__' + s.mcsCode, s.status]));
@@ -1529,19 +1529,10 @@
       } catch (e) {}
     }
 
-    function normalizeFullWidthNumericText(val) {
-      return String(val === null || val === undefined ? '' : val)
-        .trim()
-        .replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
-        .replace(/－/g, '-')
-        .replace(/＋/g, '+')
-        .replace(/．/g, '.');
-    }
-
     function isAbnormalFieldFrontend(val) {
       if (val === null || val === undefined || val === '') return false;
       if (typeof val === 'number') return !isFinite(val);
-      const s = normalizeFullWidthNumericText(val);
+      const s = String(val).trim();
       if (s === '') return false;
       return !/^-?\d+(\.\d+)?$/.test(s);
     }
@@ -1549,8 +1540,12 @@
     function parseNumOrNull(val) {
       if (val === null || val === undefined || val === '') return null;
       if (typeof val === 'number') return isFinite(val) ? val : null;
-      const s = normalizeFullWidthNumericText(val);
+      let s = String(val).trim();
       if (s === '') return null;
+      // 目標數欄位若是全形數字，仍可解析目標值；到貨／RMS 全形字由異常判斷處理。
+      if (/[\uff10-\uff19]/.test(s)) {
+        s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      }
       if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
       const n = Number(s);
       return isNaN(n) ? null : n;
@@ -1559,7 +1554,7 @@
     function hasAnyZeroTargetFilledFrontend(val) {
       if (val === null || val === undefined || val === '') return false;
       if (typeof val === 'number') return isFinite(val) && val > 0;
-      const s = normalizeFullWidthNumericText(val);
+      const s = String(val).trim();
       if (s === '') return false;
       if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
       const n = Number(s);
@@ -2057,8 +2052,18 @@
       return escapeHtml(s);
     }
 
+    async function checkBackendVersion() {
+      try {
+        const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
+        if (!res || res.version !== 'v5') {
+          showToast('後端尚未更新至 v5，請重新部署 Apps Script 新版本');
+        }
+      } catch (e) {}
+    }
+
     window.addEventListener('DOMContentLoaded', () => {
       initHistoryNavigation();
+      checkBackendVersion();
       applyAdminUiState();
 
       const selRep = document.getElementById('selReport');
