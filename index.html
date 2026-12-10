@@ -440,6 +440,7 @@
       font-size: 13px;
       margin-bottom: 6px;
       table-layout: fixed;
+      width: 762px;
     }
     .stats-table th, .stats-table td {
       border: 1px solid var(--border);
@@ -631,10 +632,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v33 摘要位置還原版';
+    const APP_BUILD = 'v35 表格統一＋60秒更新版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v35_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v35_';
+    const LS_STORES_PREFIX = 'rdu_stores_v37_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v37_';
 
     const REPORTS = [
       {
@@ -2236,9 +2237,10 @@
     let statsData = null;
     let statsLastUpdatedText = '';
     let statsAutoTimer = null;
-    const STATS_AUTO_MS = 10000;
+    const STATS_AUTO_MS = 60000;
     let statsModel = '';
     let statsUnarrivedChannel = 'ALL';
+    let statsArea = 'ALL';
     let statsUnarrivedHideDetails = false;
     let statsUnarrivedCache = {};
     let statsLoading = false;
@@ -2336,6 +2338,26 @@
     function setStatsUnarrivedChannel(channel) {
       statsUnarrivedChannel = channel;
       renderStatsUnarrived();
+    }
+
+    // 區域顯示名稱：去掉大區開頭的數字，例如「1北一區」顯示為「北一區」。
+    function areaLabel(key) {
+      return String(key).replace(/^\d+/, '');
+    }
+
+    function setStatsArea(area) {
+      statsArea = area;
+      renderStats();
+    }
+
+    // 表格顯示的 groups：選全部區域用全區 groups；選某區用該區 groups。
+    // 摘要與產出圖片一律用全區 groups，不受區域篩選影響。
+    function statsDisplayGroups(model) {
+      if (!statsArea || statsArea === 'ALL') return model.groups;
+      const areaModels = (statsData && statsData.areas && statsData.areas[statsArea]) || null;
+      if (!areaModels) return model.groups;
+      const am = areaModels.find(m => m.model === model.model);
+      return (am && am.groups) ? am.groups : model.groups;
     }
 
     // 進度回報摘要：純文字格式，可直接貼到 WhatsApp。
@@ -2499,6 +2521,13 @@
       const summaryText = buildStatsSummary(model);
       const tabsHtml = statsData.models.map(m => `
         <button class="chip-btn ${m.model === statsModel ? 'chip-arr-done stats-model-tab active' : 'chip-neutral stats-model-tab'}" onclick="setStatsModel('${escapeAttr(m.model)}')">${escapeHtml(m.model)}（未到貨 ${m.unarrivedCount} 家）</button>`).join('');
+      const areaOrder = (statsData.areaOrder || []);
+      const areaFilterHtml = areaOrder.length ? `
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+            <span style="font-size:13px; font-weight:700;">區域</span>
+            <button class="chip-btn ${statsArea === 'ALL' ? 'chip-arr-done stats-model-tab active' : 'chip-neutral stats-model-tab'}" onclick="setStatsArea('ALL')">全部區域</button>
+            ${areaOrder.map(a => `<button class="chip-btn ${statsArea === a ? 'chip-arr-done stats-model-tab active' : 'chip-neutral stats-model-tab'}" onclick="setStatsArea('${escapeAttr(a)}')">${escapeHtml(areaLabel(a))}</button>`).join('')}
+          </div>` : '';
       body.innerHTML = `
         <div class="panel">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -2510,7 +2539,8 @@
           </div>
           <div style="font-size:12px; color:#6b7280; margin-top:4px;">資料來源：${statsData.source === 'summary' ? 'Summary 表' : '通路表即時彙整'}（未到貨名單仍以通路表旗標為準）</div>
           <div class="filter-actions stats-model-tabs">${tabsHtml}</div>
-          ${model.groups.map(g => renderStatsTable(g)).join('')}
+          ${areaFilterHtml}
+          ${statsDisplayGroups(model).map(g => renderStatsTable(g)).join('')}
         </div>
         <div class="panel">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -2884,8 +2914,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v33') {
-          showToast('後端尚未更新至 v33，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v35') {
+          showToast('後端尚未更新至 v35，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
