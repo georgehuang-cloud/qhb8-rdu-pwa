@@ -512,7 +512,7 @@
 
     <div class="summary-bar">
       <span id="lblCount">載入中...</span>
-      <span id="lblHint">點選店家卡片填寫</span>
+      <span id="lblHint">點選店家卡片填寫（返回鍵 v2）</span>
     </div>
 
     <div id="storeList"></div>
@@ -552,6 +552,7 @@
     const FULL_SYNC_INTERVAL_MS = 60000;
     const AUTO_SAVE_DELAY_MS = 1500;
     const EXIT_BACK_WINDOW_MS = 2000;
+    const APP_BUILD = '返回鍵 v2';
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -609,6 +610,7 @@
     let queuedSave = null;
     let statusSyncInFlight = false;
     let exitBackArmedUntil = 0;
+    let historyGuardPushed = false;
     let isExitingApp = false;
     let pendingAfterPopState = null;
 
@@ -683,23 +685,46 @@
       if (btn) btn.textContent = isAdminAuthenticated ? '登出後台' : '後台管理';
       if (hint) {
         hint.textContent = isAdminAuthenticated
-          ? '後台模式：可調整目標數與全報表機型'
-          : '點選店家卡片填寫';
+          ? `後台模式：可調整目標數與全報表機型（${APP_BUILD}）`
+          : `點選店家卡片填寫（${APP_BUILD}）`;
       }
     }
 
     function pushAppState(state) {
       try {
-        history.pushState(state, '', location.href);
-      } catch (e) {}
+        const hash = state.appView === 'editor'
+          ? '#editor'
+          : (state.appView === 'admin-login' ? '#admin' : '#list');
+        history.pushState(state, '', location.href.split('#')[0] + hash);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // Chrome 會跳過「頁面載入時、使用者尚未互動就用 pushState 加入」的歷史紀錄，
+    // 導致主頁按返回直接退出。因此守衛紀錄必須在第一次觸碰／點擊時才加入。
+    function ensureHistoryGuard() {
+      if (historyGuardPushed) return;
+      const state = history.state || {};
+      if (state.appView && state.appView !== 'list') return;
+      if (state.guard === true) {
+        historyGuardPushed = true;
+        return;
+      }
+      if (pushAppState({ appView: 'list', guard: true })) {
+        historyGuardPushed = true;
+      }
     }
 
     function initHistoryNavigation() {
       try {
-        history.replaceState({ appView: 'list', guard: false }, '', location.href);
-        history.pushState({ appView: 'list', guard: true }, '', location.href);
+        history.replaceState({ appView: 'list', guard: false }, '', location.href.split('#')[0]);
       } catch (e) {}
       window.addEventListener('popstate', handlePopState);
+      window.addEventListener('pointerdown', ensureHistoryGuard, { capture: true });
+      window.addEventListener('touchstart', ensureHistoryGuard, { capture: true, passive: true });
+      window.addEventListener('keydown', ensureHistoryGuard, { capture: true });
     }
 
     function handlePopState(event) {
@@ -729,10 +754,11 @@
             return;
           }
           exitBackArmedUntil = now + EXIT_BACK_WINDOW_MS;
-          pushAppState({ appView: 'list', guard: true });
+          historyGuardPushed = pushAppState({ appView: 'list', guard: true });
           showToast('再按一次返回即可退出');
         } else {
           exitBackArmedUntil = 0;
+          historyGuardPushed = true;
         }
       }
 
@@ -770,6 +796,7 @@
     function openAdminLoginModal() {
       openAdminLoginModalDom();
       if ((history.state || {}).appView !== 'admin-login') {
+        ensureHistoryGuard();
         pushAppState({ appView: 'admin-login' });
       }
     }
@@ -1418,6 +1445,7 @@
       if (shouldPushHistory) {
         const state = history.state || {};
         if (state.appView !== 'editor' || state.sheet !== sheetName || state.mcsCode !== mcsCode) {
+          ensureHistoryGuard();
           pushAppState({ appView: 'editor', sheet: sheetName, mcsCode });
         }
       }
