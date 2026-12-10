@@ -440,7 +440,7 @@
       font-size: 13px;
       margin-bottom: 6px;
       table-layout: fixed;
-      width: 762px;
+      width: 752px;
     }
     .stats-table th, .stats-table td {
       border: 1px solid var(--border);
@@ -466,7 +466,7 @@
       padding: 4px 10px;
     }
     .stats-table td:first-child, .stats-table th:first-child {
-      text-align: left;
+      text-align: center;
     }
     .stats-table tr.total-row td {
       font-weight: 700;
@@ -632,10 +632,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v35 表格統一＋60秒更新版';
+    const APP_BUILD = 'v37 通路文字置中版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v37_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v37_';
+    const LS_STORES_PREFIX = 'rdu_stores_v39_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v39_';
 
     const REPORTS = [
       {
@@ -2491,7 +2491,7 @@
       return `
         <div class="stats-scroll">
           <table class="stats-table">
-            <colgroup><col style="width:112px"><col style="width:58px"><col style="width:62px"><col style="width:80px"><col style="width:64px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:34px"></colgroup>
+            <colgroup><col style="width:102px"><col style="width:58px"><col style="width:62px"><col style="width:80px"><col style="width:64px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:34px"></colgroup>
             <thead>
               <tr class="stats-bar-row">
                 <td style="text-align:center;">${escapeHtml(group.name)}</td>
@@ -2914,8 +2914,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v35') {
-          showToast('後端尚未更新至 v35，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v37') {
+          showToast('後端尚未更新至 v37，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
