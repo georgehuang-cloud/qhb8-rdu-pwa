@@ -550,6 +550,8 @@
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
     const AUTO_SYNC_INTERVAL_MS = 15000;
     const ADMIN_PASSCODE = '28681442';
+    const LS_STORES_PREFIX = 'rdu_stores_v10_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v10_';
 
     const REPORTS = [
       {
@@ -602,9 +604,66 @@
     const reportStoresCache = new Map();
     const storeDetailCache = new Map();
 
+    function readLocalJson(key) {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function writeLocalJson(key, obj) {
+      try {
+        localStorage.setItem(key, JSON.stringify(obj));
+      } catch (e) {}
+    }
+
+    function getReportStoresFromCache(reportValue) {
+      if (reportStoresCache.has(reportValue)) {
+        return reportStoresCache.get(reportValue);
+      }
+      const lsData = readLocalJson(LS_STORES_PREFIX + reportValue);
+      if (Array.isArray(lsData) && lsData.length > 0) {
+        reportStoresCache.set(reportValue, lsData);
+        return lsData;
+      }
+      return null;
+    }
+
+    function saveReportStoresToCache(reportValue, storesArr) {
+      reportStoresCache.set(reportValue, storesArr);
+      writeLocalJson(LS_STORES_PREFIX + reportValue, storesArr);
+    }
+
     function getDetailCacheKey(sheetName, mcsCode) {
       const rep = getCurrentReport();
-      return `${rep.value}__${sheetName}__${mcsCode}`;
+      const modeTag = isAdminAuthenticated ? 'ADMIN' : 'USER';
+      return `${rep.value}__${modeTag}__${sheetName}__${mcsCode}`;
+    }
+
+    function getStoreDetailFromCache(sheetName, mcsCode) {
+      const key = getDetailCacheKey(sheetName, mcsCode);
+      if (storeDetailCache.has(key)) {
+        return storeDetailCache.get(key);
+      }
+      const lsObj = readLocalJson(LS_DETAIL_PREFIX + key);
+      if (lsObj) {
+        storeDetailCache.set(key, lsObj);
+        return lsObj;
+      }
+      return null;
+    }
+
+    function setDetailCacheBothModes(sheetName, mcsCode, storeObj) {
+      if (!storeObj) return;
+      const rep = getCurrentReport();
+      const userKey = `${rep.value}__USER__${sheetName}__${mcsCode}`;
+      const adminKey = `${rep.value}__ADMIN__${sheetName}__${mcsCode}`;
+      storeDetailCache.set(userKey, storeObj);
+      storeDetailCache.set(adminKey, storeObj);
+      writeLocalJson(LS_DETAIL_PREFIX + userKey, storeObj);
+      writeLocalJson(LS_DETAIL_PREFIX + adminKey, storeObj);
     }
 
     function applyAdminUiState() {
@@ -972,7 +1031,7 @@
       applyStatusChipActiveStyles('ALL');
       document.getElementById('txtSearch').value = '';
 
-      const cached = reportStoresCache.get(rep.value);
+      const cached = getReportStoresFromCache(rep.value);
       if (cached && cached.length > 0) {
         allStores = cached;
         syncAllFilterOptions({ channel: 'ALL', md: '', area: '', subArea: '' });
@@ -1036,7 +1095,7 @@
         const nextSerialized = JSON.stringify(nextStores);
 
         allStores = nextStores;
-        reportStoresCache.set(rep.value, allStores);
+        saveReportStoresToCache(rep.value, allStores);
 
         if (!isAutoSync || prevSerialized !== nextSerialized) {
           syncAllFilterOptions(preferred);
@@ -1178,13 +1237,13 @@
       document.getElementById('edTitle').textContent = `${sheetName}｜${mcsCode}`;
       document.getElementById('editorModal').style.display = 'block';
 
-      const cacheKey = getDetailCacheKey(sheetName, mcsCode);
-      const cachedDetail = storeDetailCache.get(cacheKey);
+      const cachedDetail = getStoreDetailFromCache(sheetName, mcsCode);
       if (cachedDetail) {
         renderEditorForm(cachedDetail);
-      } else {
-        document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
+        return;
       }
+
+      document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
 
       try {
         const res = await apiGet({
@@ -1195,21 +1254,17 @@
           admin: isAdminAuthenticated ? '1' : '0'
         });
         if (!res.ok || !res.store) {
-          if (!cachedDetail) {
-            showToast(res.message || '載入失敗');
-            closeEditor();
-          }
+          showToast(res.message || '載入失敗');
+          closeEditor();
           return;
         }
-        storeDetailCache.set(cacheKey, res.store);
+        setDetailCacheBothModes(sheetName, mcsCode, res.store);
         if (document.getElementById('editorModal').style.display === 'block') {
           renderEditorForm(res.store);
         }
       } catch (err) {
-        if (!cachedDetail) {
-          showToast('載入錯誤：' + err.message);
-          closeEditor();
-        }
+        showToast('載入錯誤：' + err.message);
+        closeEditor();
       }
     }
 
@@ -1518,9 +1573,10 @@
       };
 
       const rep = getCurrentReport();
-      const cacheKey = getDetailCacheKey(currentStore.sheet, currentStore.mcsCode);
-      const prevDetail = storeDetailCache.get(cacheKey);
-      const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+      const targetSheet = currentStore.sheet;
+      const targetCode = currentStore.mcsCode;
+      const prevDetail = getStoreDetailFromCache(targetSheet, targetCode);
+      const targetIdx = allStores.findIndex(x => x.sheet === targetSheet && x.mcsCode === targetCode);
       const prevStoreSummary = targetIdx !== -1 ? Object.assign({}, allStores[targetIdx]) : null;
 
       const optimisticStatus = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
@@ -1529,11 +1585,11 @@
         note: noteVal,
         rmsError: rmsErrVal
       });
-      storeDetailCache.set(cacheKey, optimisticDetail);
+      setDetailCacheBothModes(targetSheet, targetCode, optimisticDetail);
 
       if (targetIdx !== -1) {
         allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: optimisticStatus });
-        reportStoresCache.set(rep.value, allStores);
+        saveReportStoresToCache(rep.value, allStores);
       }
 
       closeEditor();
@@ -1544,30 +1600,30 @@
         const res = await apiPost(payload);
         isSaving = false;
         if (!res.ok) {
-          if (prevDetail) storeDetailCache.set(cacheKey, prevDetail);
+          if (prevDetail) setDetailCacheBothModes(targetSheet, targetCode, prevDetail);
           if (prevStoreSummary && targetIdx !== -1) {
             allStores[targetIdx] = prevStoreSummary;
-            reportStoresCache.set(rep.value, allStores);
+            saveReportStoresToCache(rep.value, allStores);
             renderStores();
           }
           return showToast(res.message || '寫入失敗，已還原顯示');
         }
 
         if (res.store) {
-          storeDetailCache.set(cacheKey, res.store);
+          setDetailCacheBothModes(targetSheet, targetCode, res.store);
         }
         if (targetIdx !== -1 && res.status) {
           allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
-          reportStoresCache.set(rep.value, allStores);
+          saveReportStoresToCache(rep.value, allStores);
           renderStores();
         }
         showToast(res.message || '已同步');
       } catch (err) {
         isSaving = false;
-        if (prevDetail) storeDetailCache.set(cacheKey, prevDetail);
+        if (prevDetail) setDetailCacheBothModes(targetSheet, targetCode, prevDetail);
         if (prevStoreSummary && targetIdx !== -1) {
           allStores[targetIdx] = prevStoreSummary;
-          reportStoresCache.set(rep.value, allStores);
+          saveReportStoresToCache(rep.value, allStores);
           renderStores();
         }
         showToast('寫入錯誤：' + err.message);
@@ -1605,6 +1661,14 @@
         selRep.value = pref.report;
       } else {
         selRep.value = REPORTS[0].value;
+      }
+
+      const rep = getCurrentReport();
+      const cachedStores = getReportStoresFromCache(rep.value);
+      if (cachedStores && cachedStores.length > 0) {
+        allStores = cachedStores;
+        syncAllFilterOptions(pref);
+        renderStores();
       }
 
       activeLoadToken++;
