@@ -550,8 +550,8 @@
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
     const AUTO_SYNC_INTERVAL_MS = 15000;
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v10_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v10_';
+    const LS_STORES_PREFIX = 'rdu_stores_v11_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v11_';
 
     const REPORTS = [
       {
@@ -636,9 +636,10 @@
       writeLocalJson(LS_STORES_PREFIX + reportValue, storesArr);
     }
 
-    function getDetailCacheKey(sheetName, mcsCode) {
+    function getDetailCacheKey(sheetName, mcsCode, forceAdmin = null) {
       const rep = getCurrentReport();
-      const modeTag = isAdminAuthenticated ? 'ADMIN' : 'USER';
+      const adminFlag = forceAdmin !== null ? forceAdmin : isAdminAuthenticated;
+      const modeTag = adminFlag ? 'ADMIN' : 'USER';
       return `${rep.value}__${modeTag}__${sheetName}__${mcsCode}`;
     }
 
@@ -655,18 +656,11 @@
       return null;
     }
 
-    function setDetailCacheCurrentAndBoth(sheetName, mcsCode, storeObj, persistBoth = false) {
+    function setDetailCacheForMode(sheetName, mcsCode, storeObj, adminFlag) {
       if (!storeObj) return;
-      const rep = getCurrentReport();
-      const curKey = getDetailCacheKey(sheetName, mcsCode);
-      storeDetailCache.set(curKey, storeObj);
-      writeLocalJson(LS_DETAIL_PREFIX + curKey, storeObj);
-
-      if (persistBoth) {
-        const otherTag = isAdminAuthenticated ? 'USER' : 'ADMIN';
-        const otherKey = `${rep.value}__${otherTag}__${sheetName}__${mcsCode}`;
-        storeDetailCache.set(otherKey, storeObj);
-      }
+      const key = getDetailCacheKey(sheetName, mcsCode, adminFlag);
+      storeDetailCache.set(key, storeObj);
+      writeLocalJson(LS_DETAIL_PREFIX + key, storeObj);
     }
 
     function applyAdminUiState() {
@@ -1261,7 +1255,7 @@
           closeEditor();
           return;
         }
-        setDetailCacheCurrentAndBoth(sheetName, mcsCode, res.store, false);
+        setDetailCacheForMode(sheetName, mcsCode, res.store, isAdminAuthenticated);
         if (document.getElementById('editorModal').style.display === 'block') {
           renderEditorForm(res.store);
         }
@@ -1578,6 +1572,7 @@
       const rep = getCurrentReport();
       const targetSheet = currentStore.sheet;
       const targetCode = currentStore.mcsCode;
+      const activeModeAtSubmit = isAdminAuthenticated;
       const prevDetail = getStoreDetailFromCache(targetSheet, targetCode);
       const targetIdx = allStores.findIndex(x => x.sheet === targetSheet && x.mcsCode === targetCode);
       const prevStoreSummary = targetIdx !== -1 ? Object.assign({}, allStores[targetIdx]) : null;
@@ -1588,7 +1583,7 @@
         note: noteVal,
         rmsError: rmsErrVal
       });
-      setDetailCacheCurrentAndBoth(targetSheet, targetCode, optimisticDetail, false);
+      setDetailCacheForMode(targetSheet, targetCode, optimisticDetail, activeModeAtSubmit);
 
       if (targetIdx !== -1) {
         allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: optimisticStatus });
@@ -1603,7 +1598,7 @@
         const res = await apiPost(payload);
         isSaving = false;
         if (!res.ok) {
-          if (prevDetail) setDetailCacheCurrentAndBoth(targetSheet, targetCode, prevDetail, false);
+          if (prevDetail) setDetailCacheForMode(targetSheet, targetCode, prevDetail, activeModeAtSubmit);
           if (prevStoreSummary && targetIdx !== -1) {
             allStores[targetIdx] = prevStoreSummary;
             saveReportStoresToCache(rep.value, allStores);
@@ -1613,7 +1608,7 @@
         }
 
         if (res.store) {
-          setDetailCacheCurrentAndBoth(targetSheet, targetCode, res.store, false);
+          setDetailCacheForMode(targetSheet, targetCode, res.store, activeModeAtSubmit);
         }
         if (targetIdx !== -1 && res.status) {
           allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
@@ -1623,7 +1618,7 @@
         showToast(res.message || '已同步');
       } catch (err) {
         isSaving = false;
-        if (prevDetail) setDetailCacheCurrentAndBoth(targetSheet, targetCode, prevDetail, false);
+        if (prevDetail) setDetailCacheForMode(targetSheet, targetCode, prevDetail, activeModeAtSubmit);
         if (prevStoreSummary && targetIdx !== -1) {
           allStores[targetIdx] = prevStoreSummary;
           saveReportStoresToCache(rep.value, allStores);
