@@ -147,6 +147,16 @@
       grid-template-columns: 1fr 1fr;
       gap: 10px;
     }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    @media (max-width: 480px) {
+      .grid-3 {
+        grid-template-columns: 1fr;
+      }
+    }
     .search-row {
       display: flex;
       gap: 8px;
@@ -172,6 +182,11 @@
       font-size: 15px;
       background: #fff;
       color: var(--text);
+    }
+    .target-input {
+      border-color: #fdba74 !important;
+      background: #fffaf5 !important;
+      font-weight: 700;
     }
     .filter-actions {
       display: flex;
@@ -443,7 +458,7 @@
 
   <div class="container">
     <div class="admin-banner" id="adminBanner">
-      已啟用後台管理模式：顯示目前報表全部機型欄位（包含目標數為 0／已移除目標的機型），可檢視並修改異動。
+      已啟用後台管理模式：顯示目前報表全部機型欄位，可直接調整「目標數」、到貨數與 RMS 開通數。
     </div>
 
     <div class="panel">
@@ -507,7 +522,7 @@
     <div class="login-card" onclick="event.stopPropagation()">
       <div class="login-title">後台管理登入</div>
       <div class="login-desc">
-        輸入管理密碼後，可檢視並修改目前報表全部機型欄位（包含目標數為 0 或已移除目標的機型）。
+        輸入管理密碼後，可檢視並修改目前報表全部機型欄位（包含調整各機型目標數）。
       </div>
       <div>
         <label for="txtAdminPwd">管理密碼</label>
@@ -601,7 +616,7 @@
       if (btn) btn.textContent = isAdminAuthenticated ? '登出後台' : '後台管理';
       if (hint) {
         hint.textContent = isAdminAuthenticated
-          ? '後台模式：顯示整張報表全部機型'
+          ? '後台模式：可調整目標數與全報表機型'
           : '點選店家卡片填寫';
       }
     }
@@ -653,7 +668,7 @@
         isAdminAuthenticated = true;
         closeAdminLoginModal();
         applyAdminUiState();
-        showToast('後台登入成功，可查看目前報表全部機型');
+        showToast('後台登入成功，可調整各機型目標數');
         if (currentStore) {
           openEditor(currentStore.sheet, currentStore.mcsCode);
         }
@@ -1230,13 +1245,14 @@
     }
 
     function getItemColorMode(it) {
-      const targetNum = parseNumOrNull(it.target);
+      const parsedTarget = parseNumOrNull(it.target);
+      const targetNum = parsedTarget !== null ? parsedTarget : 0;
       const arrStr = String(it.arrival ?? '').trim();
       const rmsStr = String(it.rms ?? '').trim();
       const arrNum = parseNumOrNull(arrStr);
       const rmsNum = parseNumOrNull(rmsStr);
 
-      if (targetNum === null || targetNum <= 0) {
+      if (targetNum <= 0) {
         if (hasAnyZeroTargetFilledFrontend(it.arrival) || hasAnyZeroTargetFilledFrontend(it.rms)) return 'red';
         return isAdminAuthenticated ? 'zero' : 'red';
       }
@@ -1290,7 +1306,7 @@
             報表：<strong>${escapeHtml(rep.label)}</strong> ｜ 通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong>
           </div>
           <div style="font-size:13px;color:#6b7280;margin-top:4px;">
-            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項）</strong>' : ''}
+            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
           </div>
         </div>
       `;
@@ -1305,27 +1321,53 @@
           const borderClass = mode === 'green'
             ? 'border-green'
             : (mode === 'blue' ? 'border-blue' : (mode === 'zero' ? 'border-zero' : 'border-red'));
-          const pillLabel = isZeroTarget ? '目標數：0（無目標）' : `目標數：${escapeHtml(String(targetNum))}`;
-          const pillClass = isZeroTarget ? 'target-pill zero-pill' : 'target-pill';
 
-          html += `
-            <div class="metric-card ${borderClass}" id="metricCard_${idx}">
-              <div class="metric-head">
-                <span>${escapeHtml(it.label)}</span>
-                <span class="${pillClass}">${pillLabel}</span>
-              </div>
-              <div class="grid-2">
-                <div>
-                  <label>到貨數</label>
-                  <input type="text" inputmode="numeric" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" oninput="onMetricInput(${idx})" placeholder="輸入到貨數" />
+          if (isAdminAuthenticated) {
+            html += `
+              <div class="metric-card ${borderClass}" id="metricCard_${idx}">
+                <div class="metric-head">
+                  <span>${escapeHtml(it.label)}</span>
+                  <span class="target-pill ${isZeroTarget ? 'zero-pill' : ''}" id="targetPill_${idx}">目標數：${escapeHtml(String(targetNum))}</span>
                 </div>
-                <div>
-                  <label>RMS 開通數</label>
-                  <input type="text" inputmode="numeric" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" oninput="onMetricInput(${idx})" placeholder="輸入 RMS 數" />
+                <div class="grid-3">
+                  <div>
+                    <label>目標數（後台可改）</label>
+                    <input type="text" inputmode="numeric" class="target-input" data-idx="${idx}" data-field="target" value="${escapeAttr(it.target)}" oninput="onMetricInput(${idx})" placeholder="目標數" />
+                  </div>
+                  <div>
+                    <label>到貨數</label>
+                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" oninput="onMetricInput(${idx})" placeholder="輸入到貨數" />
+                  </div>
+                  <div>
+                    <label>RMS 開通數</label>
+                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" oninput="onMetricInput(${idx})" placeholder="輸入 RMS 數" />
+                  </div>
                 </div>
               </div>
-            </div>
-          `;
+            `;
+          } else {
+            const pillLabel = isZeroTarget ? '目標數：0（無目標）' : `目標數：${escapeHtml(String(targetNum))}`;
+            const pillClass = isZeroTarget ? 'target-pill zero-pill' : 'target-pill';
+
+            html += `
+              <div class="metric-card ${borderClass}" id="metricCard_${idx}">
+                <div class="metric-head">
+                  <span>${escapeHtml(it.label)}</span>
+                  <span class="${pillClass}">${pillLabel}</span>
+                </div>
+                <div class="grid-2">
+                  <div>
+                    <label>到貨數</label>
+                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="arrival" value="${escapeAttr(it.arrival)}" oninput="onMetricInput(${idx})" placeholder="輸入到貨數" />
+                  </div>
+                  <div>
+                    <label>RMS 開通數</label>
+                    <input type="text" inputmode="numeric" data-idx="${idx}" data-field="rms" value="${escapeAttr(it.rms)}" oninput="onMetricInput(${idx})" placeholder="輸入 RMS 數" />
+                  </div>
+                </div>
+              </div>
+            `;
+          }
         });
       }
 
@@ -1357,6 +1399,14 @@
         currentStore.items[idx][f] = inp.value;
       });
 
+      const pill = document.getElementById(`targetPill_${idx}`);
+      if (pill) {
+        const parsedT = parseNumOrNull(currentStore.items[idx].target);
+        const tNum = parsedT !== null ? parsedT : 0;
+        pill.textContent = `目標數：${tNum}`;
+        pill.classList.toggle('zero-pill', tNum <= 0);
+      }
+
       card.classList.remove('border-red', 'border-blue', 'border-green', 'border-zero');
       const mode = getItemColorMode(currentStore.items[idx]);
       card.classList.add(
@@ -1386,11 +1436,17 @@
         currentStore.items[idx][field] = inp.value;
       });
 
-      const compactItems = currentStore.items.map(x => ({
-        key: x.key,
-        arrival: String(x.arrival ?? '').trim(),
-        rms: String(x.rms ?? '').trim()
-      }));
+      const compactItems = currentStore.items.map(x => {
+        const itemObj = {
+          key: x.key,
+          arrival: String(x.arrival ?? '').trim(),
+          rms: String(x.rms ?? '').trim()
+        };
+        if (isAdminAuthenticated) {
+          itemObj.target = String(x.target ?? '').trim();
+        }
+        return itemObj;
+      });
 
       const payload = {
         sheet: currentStore.sheet,
