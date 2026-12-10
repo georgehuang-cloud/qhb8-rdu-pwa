@@ -488,7 +488,6 @@
         <button class="chip-btn chip-arr-done" id="chipARR_DONE" onclick="setStatusFilter('到貨完成')">到貨完成</button>
         <button class="chip-btn chip-rms-done" id="chipRMS_DONE" onclick="setStatusFilter('開通完成')">開通完成</button>
         <button class="chip-btn chip-neutral" id="chipNO_TARGET" onclick="setStatusFilter('無目標數')">無目標數</button>
-        <button class="chip-btn chip-neutral" id="chipRMS_ERR" onclick="setStatusFilter('RMS異常')">RMS異常</button>
       </div>
     </div>
 
@@ -568,8 +567,7 @@
       '未完成': 'chipINCOMPLETE',
       '到貨完成': 'chipARR_DONE',
       '開通完成': 'chipRMS_DONE',
-      '無目標數': 'chipNO_TARGET',
-      'RMS異常': 'chipRMS_ERR'
+      '無目標數': 'chipNO_TARGET'
     };
 
     let allStores = [];
@@ -1087,8 +1085,7 @@
         '未完成': 0,
         '到貨完成': 0,
         '開通完成': 0,
-        '無目標數': 0,
-        'RMS異常': 0
+        '無目標數': 0
       };
       baseList.forEach(st => {
         if (counts.hasOwnProperty(st.status)) {
@@ -1104,7 +1101,6 @@
       document.getElementById('chipARR_DONE').textContent = `到貨完成 (${counts['到貨完成']})`;
       document.getElementById('chipRMS_DONE').textContent = `開通完成 (${counts['開通完成']})`;
       document.getElementById('chipNO_TARGET').textContent = `無目標數 (${counts['無目標數']})`;
-      document.getElementById('chipRMS_ERR').textContent = `RMS異常 (${counts['RMS異常']})`;
     }
 
     function renderStores() {
@@ -1194,6 +1190,16 @@
       return isNaN(n) ? null : n;
     }
 
+    function hasAnyZeroTargetFilledFrontend(val) {
+      if (val === null || val === undefined) return false;
+      if (typeof val === 'number') return !isNaN(val) && val > 0;
+      const s = String(val).trim();
+      if (s === '') return false;
+      if (isAbnormalFieldFrontend(s)) return true;
+      const n = parseNumOrNull(s);
+      return n !== null && n > 0;
+    }
+
     function getItemColorMode(it) {
       const targetNum = parseNumOrNull(it.target);
       const arrStr = String(it.arrival ?? '').trim();
@@ -1202,8 +1208,7 @@
       const rmsNum = parseNumOrNull(rmsStr);
 
       if (targetNum === null || targetNum <= 0) {
-        if (isAbnormalFieldFrontend(it.arrival) || isAbnormalFieldFrontend(it.rms)) return 'red';
-        if ((arrNum !== null && arrNum > 0) || (rmsNum !== null && rmsNum > 0)) return 'red';
+        if (hasAnyZeroTargetFilledFrontend(it.arrival) || hasAnyZeroTargetFilledFrontend(it.rms)) return 'red';
         return isAdminAuthenticated ? 'zero' : 'red';
       }
 
@@ -1226,20 +1231,24 @@
     function renderEditorForm(st) {
       const rep = getCurrentReport();
       currentStore = JSON.parse(JSON.stringify(st));
-      const sourceList = (isAdminAuthenticated && Array.isArray(currentStore.allItems) && currentStore.allItems.length > 0)
+      const rawAllItems = Array.isArray(currentStore.allItems) && currentStore.allItems.length > 0
         ? currentStore.allItems
         : (currentStore.items || []);
 
       if (isAdminAuthenticated) {
-        currentStore.items = sourceList.slice().sort((a, b) => {
+        currentStore.items = rawAllItems.slice().sort((a, b) => {
           const aZero = (Number(a.target) || 0) <= 0 ? 1 : 0;
           const bZero = (Number(b.target) || 0) <= 0 ? 1 : 0;
           if (aZero !== bZero) return aZero - bZero;
           return colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b));
         });
       } else {
-        currentStore.items = sourceList
-          .filter(it => Number(it.target) > 0)
+        const activeList = rawAllItems.filter(it => Number(it.target) > 0);
+        const zeroFilledList = activeList.length === 0
+          ? rawAllItems.filter(it => hasAnyZeroTargetFilledFrontend(it.arrival) || hasAnyZeroTargetFilledFrontend(it.rms))
+          : [];
+        currentStore.items = (activeList.length > 0 ? activeList : zeroFilledList)
+          .slice()
           .sort((a, b) => colorPriority(getItemColorMode(a)) - colorPriority(getItemColorMode(b)));
       }
 
