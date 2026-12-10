@@ -429,6 +429,11 @@
       font-size: 14px;
       cursor: pointer;
     }
+    .btn-back {
+      flex: 0 0 auto;
+      min-width: 56px;
+      white-space: nowrap;
+    }
     .toast {
       position: fixed;
       bottom: 20px;
@@ -502,6 +507,7 @@
         <button class="chip-btn chip-all active" id="chipALL" onclick="setStatusFilter('ALL')">全部</button>
         <button class="chip-btn chip-unreported" id="chipUNREPORTED" onclick="setStatusFilter('未回報')">未回報</button>
         <button class="chip-btn chip-unreported" id="chipABNORMAL" onclick="setStatusFilter('異常')">異常</button>
+        <button class="chip-btn chip-unreported" id="chipRMS_ABNORMAL" onclick="setStatusFilter('RMS異常')">RMS異常</button>
         <button class="chip-btn chip-unreported" id="chipNO_ARRIVAL" onclick="setStatusFilter('未到貨')">未到貨</button>
         <button class="chip-btn chip-incomplete" id="chipINCOMPLETE" onclick="setStatusFilter('未完成')">未完成</button>
         <button class="chip-btn chip-arr-done" id="chipARR_DONE" onclick="setStatusFilter('到貨完成')">到貨完成</button>
@@ -537,7 +543,7 @@
 
   <div id="editorModal">
     <div class="modal-head">
-      <button class="btn-secondary" onclick="closeEditor()">← 返回</button>
+      <button class="btn-secondary btn-back" onclick="closeEditor()">返回</button>
       <div style="font-weight:700; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" id="edTitle"></div>
       <div style="width:60px;"></div>
     </div>
@@ -552,10 +558,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v14 唯讀空白呈現版';
+    const APP_BUILD = 'v16 RMS異常標籤版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v16_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v16_';
+    const LS_STORES_PREFIX = 'rdu_stores_v18_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v18_';
 
     const REPORTS = [
       {
@@ -588,6 +594,7 @@
       'ALL': 'chipALL',
       '未回報': 'chipUNREPORTED',
       '異常': 'chipABNORMAL',
+      'RMS異常': 'chipRMS_ABNORMAL',
       '未到貨': 'chipNO_ARRIVAL',
       '未完成': 'chipINCOMPLETE',
       '到貨完成': 'chipARR_DONE',
@@ -1386,6 +1393,7 @@
         'ALL': baseList.length,
         '未回報': 0,
         '異常': 0,
+        'RMS異常': 0,
         '未到貨': 0,
         '未完成': 0,
         '到貨完成': 0,
@@ -1401,11 +1409,23 @@
       document.getElementById('chipALL').textContent = `全部 (${counts['ALL']})`;
       document.getElementById('chipUNREPORTED').textContent = `未回報 (${counts['未回報']})`;
       document.getElementById('chipABNORMAL').textContent = `異常 (${counts['異常']})`;
+      document.getElementById('chipRMS_ABNORMAL').textContent = `RMS異常 (${counts['RMS異常']})`;
       document.getElementById('chipNO_ARRIVAL').textContent = `未到貨 (${counts['未到貨']})`;
       document.getElementById('chipINCOMPLETE').textContent = `未完成 (${counts['未完成']})`;
       document.getElementById('chipARR_DONE').textContent = `到貨完成 (${counts['到貨完成']})`;
       document.getElementById('chipRMS_DONE').textContent = `開通完成 (${counts['開通完成']})`;
       document.getElementById('chipNO_TARGET').textContent = `無目標數 (${counts['無目標數']})`;
+
+      // 只有當下篩選結果中有該狀態的標籤才顯示；數量為 0 的標籤隱藏。
+      Object.keys(STATUS_CHIP_MAP).forEach(status => {
+        if (status === 'ALL') return;
+        const el = document.getElementById(STATUS_CHIP_MAP[status]);
+        if (el) el.style.display = counts[status] > 0 ? '' : 'none';
+      });
+      if (statusFilter !== 'ALL' && counts[statusFilter] === 0) {
+        statusFilter = 'ALL';
+        applyStatusChipActiveStyles('ALL');
+      }
     }
 
     function renderStores() {
@@ -1431,7 +1451,7 @@
         if (st.status === '開通完成') badgeClass = 'b-ok';
         else if (st.status === '到貨完成') badgeClass = 'b-info';
         else if (st.status === '未完成') badgeClass = 'b-warn';
-        else if (st.status === '未回報' || st.status === '未到貨' || st.status === '異常') badgeClass = 'b-err';
+        else if (st.status === '未回報' || st.status === '未到貨' || st.status === '異常' || st.status === 'RMS異常') badgeClass = 'b-err';
 
         const div = document.createElement('div');
         div.className = 'store-card';
@@ -1596,10 +1616,34 @@
       return 3;
     }
 
+    function getLocalStoreStatusReason(items, rmsError) {
+      const list = Array.isArray(items) ? items : [];
+      const reasons = [];
+      const errStr = String(rmsError || '').trim();
+      if (errStr) reasons.push('RMS異常備註：' + errStr);
+      for (let i = 0; i < list.length; i++) {
+        const t = parseNumOrNull(list[i].target);
+        if (t === null || t <= 0) {
+          if (hasAnyZeroTargetFilledFrontend(list[i].arrival) || hasAnyZeroTargetFilledFrontend(list[i].rms)) {
+            reasons.push('無目標機型：' + list[i].label);
+          }
+        }
+      }
+      for (let i = 0; i < list.length; i++) {
+        const t = parseNumOrNull(list[i].target);
+        if (t !== null && t > 0) {
+          if (isAbnormalFieldFrontend(list[i].arrival) || isAbnormalFieldFrontend(list[i].rms)) {
+            reasons.push(list[i].label + '：到貨或 RMS 開通內容異常');
+          }
+        }
+      }
+      return reasons.length ? '（' + reasons.join('；') + '）' : '';
+    }
+
     function estimateLocalStoreStatus(items, rmsError) {
       const list = Array.isArray(items) ? items : [];
       const errStr = String(rmsError || '').trim();
-      if (errStr) return '異常';
+      if (errStr) return 'RMS異常';
 
       let hasPositiveTarget = false;
       for (let i = 0; i < list.length; i++) {
@@ -1695,7 +1739,7 @@
             報表：<strong>${escapeHtml(rep.label)}</strong> ｜ 通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong>
           </div>
           <div style="font-size:13px;color:#6b7280;margin-top:4px;">
-            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong id="edStatusLabel">${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
+            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong id="edStatusLabel">${escapeHtml(currentStore.status)}</strong><span id="edStatusReason">${escapeHtml(getLocalStoreStatusReason(rawAllItems, currentStore.rmsError))}</span>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
           </div>
         </div>
       `;
@@ -1837,6 +1881,8 @@
       currentStore.status = status;
       const label = document.getElementById('edStatusLabel');
       if (label) label.textContent = status;
+      const reasonEl = document.getElementById('edStatusReason');
+      if (reasonEl) reasonEl.textContent = (status === '異常' || status === 'RMS異常') ? getLocalStoreStatusReason(currentStore.items, rmsErrVal) : '';
 
       const idx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
       if (idx !== -1 && allStores[idx].status !== status) {
@@ -2095,8 +2141,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v14') {
-          showToast('後端尚未更新至 v14，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v16') {
+          showToast('後端尚未更新至 v16，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
