@@ -82,6 +82,15 @@
       grid-template-columns: 1fr 1fr;
       gap: 10px;
     }
+    .search-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .search-row input[type="text"] {
+      flex: 1;
+      min-width: 0;
+    }
     label {
       display: block;
       font-size: 12px;
@@ -134,11 +143,23 @@
     .chip-incomplete.active { box-shadow: 0 0 0 2px #d97706; }
     .chip-arr-done.active { box-shadow: 0 0 0 2px #2563eb; }
     .chip-rms-done.active { box-shadow: 0 0 0 2px #16a34a; }
-    .chip-refresh {
+    .btn-tool {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #d1d5db;
       background: #fff;
-      color: var(--muted);
-      border-color: #d1d5db;
-      font-weight: 600;
+      color: #374151;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 0.08s ease, background 0.12s ease;
+    }
+    .btn-tool:active { transform: scale(0.97); }
+    .btn-reset {
+      background: #f9fafb;
+      color: #1f2937;
+      border-color: #cbd5e1;
     }
     .summary-bar {
       display: flex;
@@ -295,35 +316,39 @@
   <div class="container">
     <div class="panel">
       <div class="report-row">
-        <label for="selReport">回報報表選擇</label>
+        <label for="selReport">報表選擇</label>
         <select id="selReport" onchange="onReportChange()"></select>
       </div>
 
       <div class="grid-2">
         <div>
           <label for="selChannel">1. 通路</label>
-          <select id="selChannel" onchange="onChannelChange()"></select>
+          <select id="selChannel" onchange="onCascadeFilterChange('channel')"></select>
         </div>
         <div>
           <label for="selMd">2. 專員（MD）</label>
-          <select id="selMd" onchange="onLocalFilterChange()"></select>
+          <select id="selMd" onchange="onCascadeFilterChange('md')"></select>
         </div>
       </div>
 
       <div class="grid-2" style="margin-top:10px;">
         <div>
           <label for="selArea">3. 大區</label>
-          <select id="selArea" onchange="onLocalFilterChange()"></select>
+          <select id="selArea" onchange="onCascadeFilterChange('area')"></select>
         </div>
         <div>
           <label for="selSubArea">4. 小區</label>
-          <select id="selSubArea" onchange="onLocalFilterChange()"></select>
+          <select id="selSubArea" onchange="onCascadeFilterChange('subArea')"></select>
         </div>
       </div>
 
       <div style="margin-top:10px;">
         <label for="txtSearch">搜尋（店名 / MCS CODE / 通路 / 專員）</label>
-        <input id="txtSearch" type="text" placeholder="輸入關鍵字快速搜尋..." oninput="renderStores()" />
+        <div class="search-row">
+          <input id="txtSearch" type="text" placeholder="輸入關鍵字快速搜尋..." oninput="renderStores()" />
+          <button class="btn-tool" type="button" onclick="handleRefreshClick()">重新整理</button>
+          <button class="btn-tool btn-reset" type="button" onclick="resetAllFilters()">解除篩選</button>
+        </div>
       </div>
 
       <div class="filter-actions">
@@ -334,7 +359,6 @@
         <button class="chip-btn chip-incomplete" id="chipINCOMPLETE" onclick="setStatusFilter('未完成')">未完成</button>
         <button class="chip-btn chip-arr-done" id="chipARR_DONE" onclick="setStatusFilter('到貨完成')">到貨完成</button>
         <button class="chip-btn chip-rms-done" id="chipRMS_DONE" onclick="setStatusFilter('開通完成')">開通完成</button>
-        <button class="chip-btn chip-refresh" onclick="handleRefreshClick()">重新整理</button>
       </div>
     </div>
 
@@ -374,7 +398,7 @@
     ];
 
     const CHANNELS = [
-      { value: 'ALL', label: '不限通路（全部通路）' },
+      { value: 'ALL', label: '全部通路' },
       { value: 'SES', label: 'SES' },
       { value: 'POP UP STORE', label: 'POP UP STORE' },
       { value: 'STS_M', label: 'STS_M' },
@@ -533,21 +557,149 @@
       }
     }
 
-    function fillSelect(id, list, firstLabel, selectedVal) {
+    function sortBySurnameStroke_(a, b) {
+      const sa = String(a || '').trim();
+      const sb = String(b || '').trim();
+      const surnameA = sa.charAt(0);
+      const surnameB = sb.charAt(0);
+      const bySurname = surnameA.localeCompare(surnameB, 'zh-Hant-stroke');
+      if (bySurname !== 0) return bySurname;
+      return sa.localeCompare(sb, 'zh-Hant-stroke');
+    }
+
+    function fillChannelSelect(allowedChannelValues, selectedVal) {
+      const sel = document.getElementById('selChannel');
+      const allowedSet = new Set(allowedChannelValues || []);
+      sel.innerHTML = '';
+
+      CHANNELS.forEach(c => {
+        if (c.value === 'ALL' || allowedSet.has(c.value)) {
+          const opt = document.createElement('option');
+          opt.value = c.value;
+          opt.textContent = c.label;
+          sel.appendChild(opt);
+        }
+      });
+
+      if (selectedVal === 'ALL' || (selectedVal && allowedSet.has(selectedVal))) {
+        sel.value = selectedVal;
+      } else {
+        sel.value = 'ALL';
+      }
+    }
+
+    function fillSelect(id, list, firstLabel, selectedVal, sortFn = null) {
       const sel = document.getElementById(id);
+      const items = Array.isArray(list) ? [...list] : [];
+      if (typeof sortFn === 'function') {
+        items.sort(sortFn);
+      } else {
+        items.sort((a, b) => String(a).localeCompare(String(b), 'zh-Hant'));
+      }
+
       sel.innerHTML = '';
       const opt0 = document.createElement('option');
       opt0.value = '';
       opt0.textContent = firstLabel;
       sel.appendChild(opt0);
 
-      (list || []).forEach(v => {
+      let matched = false;
+      items.forEach(v => {
         const op = document.createElement('option');
         op.value = v;
         op.textContent = v;
-        if (v === selectedVal) op.selected = true;
+        if (v === selectedVal) {
+          op.selected = true;
+          matched = true;
+        }
         sel.appendChild(op);
       });
+
+      if (!matched) sel.value = '';
+    }
+
+    function syncAllFilterOptions(preferred = {}) {
+      const curChannel = preferred.channel !== undefined
+        ? preferred.channel
+        : document.getElementById('selChannel').value;
+      const curMd = preferred.md !== undefined
+        ? preferred.md
+        : document.getElementById('selMd').value;
+      const curArea = preferred.area !== undefined
+        ? preferred.area
+        : document.getElementById('selArea').value;
+      const curSubArea = preferred.subArea !== undefined
+        ? preferred.subArea
+        : document.getElementById('selSubArea').value;
+
+      const matchRow = (row, opts = {}) => {
+        if (opts.useChannel && curChannel && curChannel !== 'ALL' && row.sheet !== curChannel) return false;
+        if (opts.useMd && curMd && row.md !== curMd) return false;
+        if (opts.useArea && curArea && row.area !== curArea) return false;
+        if (opts.useSubArea && curSubArea && row.subArea !== curSubArea) return false;
+        return true;
+      };
+
+      const validChannels = [...new Set(
+        allStores
+          .filter(r => matchRow(r, { useMd: true, useArea: true, useSubArea: true }))
+          .map(r => r.sheet)
+          .filter(Boolean)
+      )];
+
+      const validMds = [...new Set(
+        allStores
+          .filter(r => matchRow(r, { useChannel: true, useArea: true, useSubArea: true }))
+          .map(r => r.md)
+          .filter(v => v && !String(v).startsWith('#'))
+      )];
+
+      const validAreas = [...new Set(
+        allStores
+          .filter(r => matchRow(r, { useChannel: true, useMd: true, useSubArea: true }))
+          .map(r => r.area)
+          .filter(v => v && !String(v).startsWith('#'))
+      )];
+
+      const validSubAreas = [...new Set(
+        allStores
+          .filter(r => matchRow(r, { useChannel: true, useMd: true, useArea: true }))
+          .map(r => r.subArea)
+          .filter(v => v && !String(v).startsWith('#'))
+      )];
+
+      fillChannelSelect(validChannels, curChannel || 'ALL');
+      fillSelect('selMd', validMds, '全部專員', curMd || '', sortBySurnameStroke_);
+      fillSelect('selArea', validAreas, '全部大區', curArea || '');
+      fillSelect('selSubArea', validSubAreas, '全部小區', curSubArea || '');
+    }
+
+    function resetAllFilters() {
+      document.getElementById('txtSearch').value = '';
+      statusFilter = 'ALL';
+      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
+        const idMap = {
+          'ALL': 'chipALL',
+          '未回報': 'chipUNREPORTED',
+          '異常': 'chipABNORMAL',
+          '未到貨': 'chipNO_ARRIVAL',
+          '未完成': 'chipINCOMPLETE',
+          '到貨完成': 'chipARR_DONE',
+          '開通完成': 'chipRMS_DONE'
+        };
+        const el = document.getElementById(idMap[m]);
+        if (el) el.classList.toggle('active', m === 'ALL');
+      });
+
+      syncAllFilterOptions({
+        channel: 'ALL',
+        md: '',
+        area: '',
+        subArea: ''
+      });
+      savePrefs();
+      renderStores();
+      showToast('已解除所有篩選');
     }
 
     async function onReportChange() {
@@ -556,35 +708,16 @@
       statusFilter = 'ALL';
       document.getElementById('txtSearch').value = '';
       document.getElementById('storeList').innerHTML = '';
+      fillChannelSelect(CHANNELS.map(c => c.value), 'ALL');
+      fillSelect('selMd', [], '全部專員', '');
       fillSelect('selArea', [], '全部大區', '');
       fillSelect('selSubArea', [], '全部小區', '');
-      fillSelect('selMd', [], '全部專員', '');
       savePrefs();
-      await onChannelChange(false, token);
+      await loadAllStoresForCurrentReport(false, {}, token);
     }
 
-    async function onChannelChange(isInitial = false, forcedToken = null) {
-      const token = forcedToken || ++activeLoadToken;
-      const sheet = document.getElementById('selChannel').value;
-      const pref = isInitial ? getPrefs() : {};
-      document.getElementById('lblCount').textContent = '讀取篩選條件中...';
-
-      try {
-        const res = await apiGet({ action: 'filters', sheet, bust: '0' });
-        if (token !== activeLoadToken) return;
-        if (!res.ok) return showToast(res.message || '讀取失敗');
-        fillSelect('selArea', res.areas || [], '全部大區', pref.area || '');
-        fillSelect('selSubArea', res.subAreas || [], '全部小區', pref.subArea || '');
-        fillSelect('selMd', res.mds || [], '全部專員', pref.md || '');
-        await loadStores(false, true, token);
-      } catch (err) {
-        if (token !== activeLoadToken) return;
-        document.getElementById('lblCount').textContent = '載入失敗，請按重新整理';
-        showToast('錯誤：' + err.message);
-      }
-    }
-
-    function onLocalFilterChange() {
+    async function onCascadeFilterChange(changedField) {
+      syncAllFilterOptions({});
       savePrefs();
       renderStores();
     }
@@ -593,21 +726,17 @@
       const now = Date.now();
       const shouldBust = (now - lastBustTime) > 5000;
       if (shouldBust) lastBustTime = now;
-      loadStores(shouldBust, true);
+      loadAllStoresForCurrentReport(shouldBust, {});
     }
 
-    async function loadStores(bustCache, resetLocalFilters, forcedToken = null) {
+    async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null) {
       const token = forcedToken || ++activeLoadToken;
-      savePrefs();
-      const sheet = document.getElementById('selChannel').value;
-      if (resetLocalFilters) {
-        document.getElementById('lblCount').textContent = '查詢店家清單中...';
-      }
+      document.getElementById('lblCount').textContent = '查詢店家清單中...';
 
       try {
         const res = await apiGet({
           action: 'stores',
-          sheet,
+          sheet: 'ALL',
           area: '',
           subArea: '',
           md: '',
@@ -615,7 +744,10 @@
         });
         if (token !== activeLoadToken) return;
         if (!res.ok) return showToast(res.message || '查詢失敗');
+
         allStores = res.stores || [];
+        syncAllFilterOptions(preferred);
+        savePrefs();
         renderStores();
       } catch (err) {
         if (token !== activeLoadToken) return;
@@ -644,14 +776,16 @@
 
     function getSearchMatchedStores() {
       const kw = document.getElementById('txtSearch').value.trim().toLowerCase();
+      const sheet = document.getElementById('selChannel').value;
+      const md = document.getElementById('selMd').value;
       const area = document.getElementById('selArea').value;
       const subArea = document.getElementById('selSubArea').value;
-      const md = document.getElementById('selMd').value;
 
       return allStores.filter(st => {
+        if (sheet && sheet !== 'ALL' && st.sheet !== sheet) return false;
+        if (md && st.md !== md) return false;
         if (area && st.area !== area) return false;
         if (subArea && st.subArea !== subArea) return false;
-        if (md && st.md !== md) return false;
         if (!kw) return true;
         const hay = (
           (st.storeName || '') + ' ' +
@@ -937,13 +1071,10 @@
         selRep.appendChild(opt);
       });
 
-      const selCh = document.getElementById('selChannel');
-      CHANNELS.forEach(c => {
-        const opt = document.createElement('option');
-        opt.value = c.value;
-        opt.textContent = c.label;
-        selCh.appendChild(opt);
-      });
+      fillChannelSelect(CHANNELS.map(c => c.value), 'ALL');
+      fillSelect('selMd', [], '全部專員', '');
+      fillSelect('selArea', [], '全部大區', '');
+      fillSelect('selSubArea', [], '全部小區', '');
 
       const pref = getPrefs();
       if (pref.report && REPORTS.some(r => r.value === pref.report)) {
@@ -952,12 +1083,7 @@
         selRep.value = REPORTS[0].value;
       }
 
-      if (pref.channel && CHANNELS.some(x => x.value === pref.channel)) {
-        selCh.value = pref.channel;
-      } else {
-        selCh.value = 'ALL';
-      }
-      onChannelChange(true);
+      loadAllStoresForCurrentReport(false, pref);
     });
   </script>
 </body>
