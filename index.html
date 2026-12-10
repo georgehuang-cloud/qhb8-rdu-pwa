@@ -436,10 +436,10 @@
       white-space: nowrap;
     }
     .stats-table {
-      width: 100%;
       border-collapse: collapse;
       font-size: 13px;
       margin-bottom: 6px;
+      table-layout: fixed;
     }
     .stats-table th, .stats-table td {
       border: 1px solid var(--border);
@@ -451,10 +451,18 @@
       background: #c5e0b3;
       font-size: 12px;
     }
-    .stats-table th.stats-date-cell {
+    .stats-table thead tr th.stats-date-cell {
       background: #ffffff;
       color: #ff0000;
       font-weight: 700;
+      text-align: center;
+    }
+    .stats-model-tabs {
+      margin-bottom: 14px;
+    }
+    .stats-model-tab {
+      font-size: 12px;
+      padding: 4px 10px;
     }
     .stats-table td:first-child, .stats-table th:first-child {
       text-align: left;
@@ -623,10 +631,10 @@
     const FULL_SYNC_INTERVAL_MS = 120000;
     const AUTO_SAVE_DELAY_MS = 600;
     const EXIT_BACK_WINDOW_MS = 2000;
-    const APP_BUILD = 'v31 表格格式＋自動更新版';
+    const APP_BUILD = 'v33 摘要位置還原版';
     const ADMIN_PASSCODE = '28681442';
-    const LS_STORES_PREFIX = 'rdu_stores_v33_';
-    const LS_DETAIL_PREFIX = 'rdu_detail_v33_';
+    const LS_STORES_PREFIX = 'rdu_stores_v35_';
+    const LS_DETAIL_PREFIX = 'rdu_detail_v35_';
 
     const REPORTS = [
       {
@@ -2461,6 +2469,7 @@
       return `
         <div class="stats-scroll">
           <table class="stats-table">
+            <colgroup><col style="width:112px"><col style="width:58px"><col style="width:62px"><col style="width:80px"><col style="width:64px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:58px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:30px"><col style="width:34px"></colgroup>
             <thead>
               <tr class="stats-bar-row">
                 <td style="text-align:center;">${escapeHtml(group.name)}</td>
@@ -2469,7 +2478,7 @@
                 <td colspan="4"></td>
                 <td colspan="5" style="text-align:center;">等級</td>
               </tr>
-              <tr><th class="stats-date-cell">${escapeHtml(dateShort)}</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th><th>A</th><th>B</th><th>C</th><th>D</th><th>TTL</th></tr>
+              <tr><th class="stats-date-cell" style="text-align:center;">${escapeHtml(dateShort)}</th><th>門市數</th><th>到貨門市</th><th>coverage</th><th>實現目標</th><th>到貨數</th><th>上展率</th><th>RMS數</th><th>RMS率</th><th>A</th><th>B</th><th>C</th><th>D</th><th>TTL</th></tr>
             </thead>
             <tbody>${rowsHtml}</tbody>
           </table>
@@ -2500,7 +2509,7 @@
             </div>
           </div>
           <div style="font-size:12px; color:#6b7280; margin-top:4px;">資料來源：${statsData.source === 'summary' ? 'Summary 表' : '通路表即時彙整'}（未到貨名單仍以通路表旗標為準）</div>
-          <div class="filter-actions">${tabsHtml}</div>
+          <div class="filter-actions stats-model-tabs">${tabsHtml}</div>
           ${model.groups.map(g => renderStatsTable(g)).join('')}
         </div>
         <div class="panel">
@@ -2875,8 +2884,8 @@
     async function checkBackendVersion() {
       try {
         const res = await apiGet({ action: 'version' }, { timeoutMs: 10000, retries: 0 });
-        if (!res || res.version !== 'v31') {
-          showToast('後端尚未更新至 v31，請重新部署 Apps Script 新版本');
+        if (!res || res.version !== 'v33') {
+          showToast('後端尚未更新至 v33，請重新部署 Apps Script 新版本');
         }
       } catch (e) {}
     }
