@@ -246,6 +246,8 @@
       padding: 14px;
       margin-bottom: 10px;
       cursor: pointer;
+      content-visibility: auto;
+      contain-intrinsic-size: 76px;
       transition: transform 0.08s ease;
     }
     .store-card:active { transform: scale(0.99); }
@@ -349,6 +351,8 @@
       border-radius: 10px;
       padding: 12px;
       margin-bottom: 10px;
+      content-visibility: auto;
+      contain-intrinsic-size: 108px;
     }
     .metric-card.border-red {
       border-left: 4px solid #dc2626;
@@ -581,6 +585,12 @@
     let isAdminAuthenticated = false;
 
     const reportStoresCache = new Map();
+    const storeDetailCache = new Map();
+
+    function getDetailCacheKey(sheetName, mcsCode) {
+      const rep = getCurrentReport();
+      return `${rep.value}__${sheetName}__${mcsCode}`;
+    }
 
     function applyAdminUiState() {
       const header = document.getElementById('mainHeader');
@@ -979,7 +989,7 @@
     }
 
     async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null, isAutoSync = false) {
-      if (isAutoSync && isBackgroundSyncing) return;
+      if (isAutoSync && (isBackgroundSyncing || isAdminAuthenticated)) return;
       const token = forcedToken || activeLoadToken;
       const rep = getCurrentReport();
       const hadExistingStores = allStores.length > 0;
@@ -1035,14 +1045,14 @@
 
     setInterval(() => {
       const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
-      if (document.visibilityState === 'visible' && !modalOpen && !isSaving) {
+      if (document.visibilityState === 'visible' && !modalOpen && !isSaving && !isAdminAuthenticated) {
         loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
       }
     }, AUTO_SYNC_INTERVAL_MS);
 
     document.addEventListener('visibilitychange', () => {
       const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
-      if (document.visibilityState === 'visible' && !modalOpen && !isSaving) {
+      if (document.visibilityState === 'visible' && !modalOpen && !isSaving && !isAdminAuthenticated) {
         loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
       }
     });
@@ -1114,13 +1124,13 @@
 
       document.getElementById('lblCount').textContent = `共 ${list.length} 家符合條件（目前載入 ${allStores.length} 家）`;
       const container = document.getElementById('storeList');
-      container.innerHTML = '';
 
       if (list.length === 0) {
         container.innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">目前沒有符合條件的店家</div>';
         return;
       }
 
+      const frag = document.createDocumentFragment();
       list.forEach(st => {
         let badgeClass = 'b-gray';
         if (st.status === '開通完成') badgeClass = 'b-ok';
@@ -1142,62 +1152,81 @@
             CODE：${escapeHtml(st.mcsCode)} ｜ 區域：${escapeHtml(st.subArea || st.area || '-')} ｜ MD：${escapeHtml(st.md || '-')}
           </div>
         `;
-        container.appendChild(div);
+        frag.appendChild(div);
       });
+
+      container.innerHTML = '';
+      container.appendChild(frag);
     }
 
     async function openEditor(sheetName, mcsCode) {
       document.getElementById('edTitle').textContent = `${sheetName}｜${mcsCode}`;
-      document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
       document.getElementById('editorModal').style.display = 'block';
+
+      const cacheKey = getDetailCacheKey(sheetName, mcsCode);
+      const cachedDetail = storeDetailCache.get(cacheKey);
+      if (cachedDetail) {
+        renderEditorForm(cachedDetail);
+      } else {
+        document.getElementById('edBody').innerHTML = '<div class="panel" style="text-align:center;color:#6b7280;">載入門市明細中...</div>';
+      }
 
       try {
         const res = await apiGet({
           action: 'detail',
           sheet: sheetName,
           mcsCode,
-          bust: isAdminAuthenticated ? '1' : '0',
+          bust: '0',
           admin: isAdminAuthenticated ? '1' : '0'
         });
         if (!res.ok || !res.store) {
-          showToast(res.message || '載入失敗');
-          return closeEditor();
+          if (!cachedDetail) {
+            showToast(res.message || '載入失敗');
+            closeEditor();
+          }
+          return;
         }
-        renderEditorForm(res.store);
+        storeDetailCache.set(cacheKey, res.store);
+        if (document.getElementById('editorModal').style.display === 'block') {
+          renderEditorForm(res.store);
+        }
       } catch (err) {
-        showToast('載入錯誤：' + err.message);
-        closeEditor();
+        if (!cachedDetail) {
+          showToast('載入錯誤：' + err.message);
+          closeEditor();
+        }
       }
     }
 
     function isAbnormalFieldFrontend(val) {
-      if (val === null || val === undefined) return false;
-      if (typeof val === 'number') return isNaN(val);
+      if (val === null || val === undefined || val === '') return false;
+      if (typeof val === 'number') return !isFinite(val);
       const s = String(val).trim();
       if (s === '') return false;
-      if (/[\uFF01-\uFF5E\u3000]/.test(s)) return true;
-      if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
-      return false;
+      return !/^-?\d+(\.\d+)?$/.test(s);
     }
 
     function parseNumOrNull(val) {
-      if (val === null || val === undefined) return null;
+      if (val === null || val === undefined || val === '') return null;
+      if (typeof val === 'number') return isFinite(val) ? val : null;
       let s = String(val).trim();
       if (s === '') return null;
-      s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      if (/[\uff10-\uff19]/.test(s)) {
+        s = s.replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      }
       if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
       const n = Number(s);
       return isNaN(n) ? null : n;
     }
 
     function hasAnyZeroTargetFilledFrontend(val) {
-      if (val === null || val === undefined) return false;
-      if (typeof val === 'number') return !isNaN(val) && val > 0;
+      if (val === null || val === undefined || val === '') return false;
+      if (typeof val === 'number') return isFinite(val) && val > 0;
       const s = String(val).trim();
       if (s === '') return false;
-      if (isAbnormalFieldFrontend(s)) return true;
-      const n = parseNumOrNull(s);
-      return n !== null && n > 0;
+      if (!/^-?\d+(\.\d+)?$/.test(s)) return true;
+      const n = Number(s);
+      return !isNaN(n) && n > 0;
     }
 
     function getItemColorMode(it) {
@@ -1320,13 +1349,14 @@
 
     function onMetricInput(idx) {
       if (!currentStore || !currentStore.items[idx]) return;
-      const arrInp = document.querySelector(`#edBody input[data-idx="${idx}"][data-field="arrival"]`);
-      const rmsInp = document.querySelector(`#edBody input[data-idx="${idx}"][data-field="rms"]`);
-      if (arrInp) currentStore.items[idx].arrival = arrInp.value;
-      if (rmsInp) currentStore.items[idx].rms = rmsInp.value;
-
       const card = document.getElementById(`metricCard_${idx}`);
       if (!card) return;
+      const inputs = card.querySelectorAll('input[data-field]');
+      inputs.forEach(inp => {
+        const f = inp.getAttribute('data-field');
+        currentStore.items[idx][f] = inp.value;
+      });
+
       card.classList.remove('border-red', 'border-blue', 'border-green', 'border-zero');
       const mode = getItemColorMode(currentStore.items[idx]);
       card.classList.add(
@@ -1378,6 +1408,13 @@
         if (!res.ok) return showToast(res.message || '寫入失敗');
 
         const rep = getCurrentReport();
+        const cacheKey = getDetailCacheKey(currentStore.sheet, currentStore.mcsCode);
+        if (res.store) {
+          storeDetailCache.set(cacheKey, res.store);
+        } else {
+          storeDetailCache.delete(cacheKey);
+        }
+
         const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
         if (targetIdx !== -1 && res.status) {
           allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
