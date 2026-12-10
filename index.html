@@ -417,6 +417,10 @@
     let lastBustTime = 0;
     let deferredPrompt = null;
     let activeLoadToken = 0;
+    let isSaving = false;
+
+    // 報表切換時暫存各報表最近成功載入的清單，切回來可先秒開再背景更新
+    const reportStoresCache = new Map();
 
     (function initServiceWorkerAutoUpdate() {
       if (!('serviceWorker' in navigator)) return;
@@ -489,19 +493,27 @@
       return REPORTS.find(r => r.value === val) || REPORTS[0];
     }
 
-    async function fetchWithTimeout(url, options = {}, timeoutMs = 25000) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        return await fetch(url, { ...options, signal: controller.signal });
-      } catch (err) {
-        if (err && err.name === 'AbortError') {
-          throw new Error('連線逾時，請稍後再試或先選單一通路');
+    async function fetchWithTimeoutAndRetry(url, options = {}, timeoutMs = 45000, retries = 1) {
+      let lastErr = null;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const resp = await fetch(url, { ...options, signal: controller.signal });
+          clearTimeout(timer);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          return resp.json();
+        } catch (err) {
+          clearTimeout(timer);
+          lastErr = (err && err.name === 'AbortError')
+            ? new Error('連線逾時，建議先選單一通路或稍後再按重新整理')
+            : err;
+          if (attempt < retries) {
+            await new Promise(r => setTimeout(r, 800));
+          }
         }
-        throw err;
-      } finally {
-        clearTimeout(timer);
       }
+      throw lastErr;
     }
 
     async function apiGet(paramsObj) {
@@ -511,14 +523,12 @@
         spreadsheetId: rep.spreadsheetId || '',
         ...paramsObj
       }).toString();
-      const resp = await fetchWithTimeout(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return resp.json();
+      return fetchWithTimeoutAndRetry(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' }, 45000, 1);
     }
 
     async function apiPost(payload) {
       const rep = getCurrentReport();
-      const resp = await fetchWithTimeout(SHARED_GAS_URL, {
+      return fetchWithTimeoutAndRetry(SHARED_GAS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
@@ -526,9 +536,7 @@
           spreadsheetId: rep.spreadsheetId || '',
           ...payload
         })
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      return resp.json();
+      }, 45000, 1);
     }
 
     function showToast(msg) {
@@ -536,7 +544,7 @@
       el.textContent = msg;
       el.style.display = 'block';
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+      window._toastTimer = setTimeout(() => { el.style.display = 'none'; }, 3200);
     }
 
     function savePrefs() {
@@ -704,16 +712,39 @@
 
     async function onReportChange() {
       const token = ++activeLoadToken;
-      allStores = [];
+      const rep = getCurrentReport();
       statusFilter = 'ALL';
+      ['ALL', '未回報', '異常', '未到貨', '未完成', '到貨完成', '開通完成'].forEach(m => {
+        const idMap = {
+          'ALL': 'chipALL',
+          '未回報': 'chipUNREPORTED',
+          '異常': 'chipABNORMAL',
+          '未到貨': 'chipNO_ARRIVAL',
+          '未完成': 'chipINCOMPLETE',
+          '到貨完成': 'chipARR_DONE',
+          '開通完成': 'chipRMS_DONE'
+        };
+        const el = document.getElementById(idMap[m]);
+        if (el) el.classList.toggle('active', m === 'ALL');
+      });
       document.getElementById('txtSearch').value = '';
-      document.getElementById('storeList').innerHTML = '';
-      fillChannelSelect(CHANNELS.map(c => c.value), 'ALL');
-      fillSelect('selMd', [], '全部專員', '');
-      fillSelect('selArea', [], '全部大區', '');
-      fillSelect('selSubArea', [], '全部小區', '');
+
+      const cached = reportStoresCache.get(rep.value);
+      if (cached && cached.length > 0) {
+        allStores = cached;
+        syncAllFilterOptions({ channel: 'ALL', md: '', area: '', subArea: '' });
+        renderStores();
+      } else {
+        allStores = [];
+        document.getElementById('storeList').innerHTML = '';
+        fillChannelSelect(CHANNELS.map(c => c.value), 'ALL');
+        fillSelect('selMd', [], '全部專員', '');
+        fillSelect('selArea', [], '全部大區', '');
+        fillSelect('selSubArea', [], '全部小區', '');
+      }
+
       savePrefs();
-      await loadAllStoresForCurrentReport(false, {}, token);
+      await loadAllStoresForCurrentReport(false, { channel: 'ALL', md: '', area: '', subArea: '' }, token);
     }
 
     async function onCascadeFilterChange(changedField) {
@@ -731,7 +762,11 @@
 
     async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null) {
       const token = forcedToken || ++activeLoadToken;
-      document.getElementById('lblCount').textContent = '查詢店家清單中...';
+      const rep = getCurrentReport();
+      const hadExistingStores = allStores.length > 0;
+      document.getElementById('lblCount').textContent = hadExistingStores
+        ? '背景更新店家清單中...'
+        : '查詢店家清單中...';
 
       try {
         const res = await apiGet({
@@ -746,12 +781,17 @@
         if (!res.ok) return showToast(res.message || '查詢失敗');
 
         allStores = res.stores || [];
+        reportStoresCache.set(rep.value, allStores);
         syncAllFilterOptions(preferred);
         savePrefs();
         renderStores();
       } catch (err) {
         if (token !== activeLoadToken) return;
-        document.getElementById('lblCount').textContent = '查詢失敗，請按重新整理';
+        if (hadExistingStores) {
+          renderStores();
+        } else {
+          document.getElementById('lblCount').textContent = '連線逾時或失敗，請按重新整理';
+        }
         showToast('錯誤：' + err.message);
       }
     }
@@ -1011,7 +1051,9 @@
     }
 
     async function submitUpdate() {
-      if (!currentStore) return;
+      if (!currentStore || isSaving) return;
+      isSaving = true;
+
       const btn = document.getElementById('btnSave');
       btn.disabled = true;
       btn.textContent = '同步寫入中...';
@@ -1023,29 +1065,40 @@
         currentStore.items[idx][field] = inp.value;
       });
 
+      // 只送出有變動或有填寫的項目，減少 POST 傳輸大小
+      const compactItems = currentStore.items.map(x => ({
+        key: x.key,
+        arrival: String(x.arrival ?? '').trim(),
+        rms: String(x.rms ?? '').trim()
+      }));
+
       const payload = {
         sheet: currentStore.sheet,
         mcsCode: currentStore.mcsCode,
-        items: currentStore.items.map(x => ({ key: x.key, arrival: x.arrival, rms: x.rms })),
+        items: compactItems,
         note: document.getElementById('edNote').value,
         rmsError: document.getElementById('edRmsErr').value
       };
 
       try {
         const res = await apiPost(payload);
+        isSaving = false;
         btn.disabled = false;
         btn.textContent = '儲存並同步至總表';
         if (!res.ok) return showToast(res.message || '寫入失敗');
 
+        const rep = getCurrentReport();
         const targetIdx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
         if (targetIdx !== -1 && res.status) {
-          allStores[targetIdx].status = res.status;
+          allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
+          reportStoresCache.set(rep.value, allStores);
         }
 
         showToast(res.message || '已同步');
         closeEditor();
         renderStores();
       } catch (err) {
+        isSaving = false;
         btn.disabled = false;
         btn.textContent = '儲存並同步至總表';
         showToast('寫入錯誤：' + err.message);
