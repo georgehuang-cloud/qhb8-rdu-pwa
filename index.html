@@ -548,7 +548,10 @@
 
   <script>
     const SHARED_GAS_URL = 'https://script.google.com/a/macros/cheil.com.tw/s/AKfycbyFq4N6BJA_jYc4ALWLfZzJ5zUThvIal1dVUeushYt0Z6hT2H70lTYeEAP7Sohx79V_/exec';
-    const AUTO_SYNC_INTERVAL_MS = 15000;
+    const STATUS_SYNC_INTERVAL_MS = 5000;
+    const FULL_SYNC_INTERVAL_MS = 60000;
+    const AUTO_SAVE_DELAY_MS = 1500;
+    const EXIT_BACK_WINDOW_MS = 2000;
     const ADMIN_PASSCODE = '28681442';
     const LS_STORES_PREFIX = 'rdu_stores_v12_';
     const LS_DETAIL_PREFIX = 'rdu_detail_v12_';
@@ -600,6 +603,14 @@
     let isSaving = false;
     let isBackgroundSyncing = false;
     let isAdminAuthenticated = false;
+    let editorDirty = false;
+    let autoSaveTimer = null;
+    let autoSaveInFlight = false;
+    let queuedSave = null;
+    let statusSyncInFlight = false;
+    let exitBackArmedUntil = 0;
+    let isExitingApp = false;
+    let pendingAfterPopState = null;
 
     const reportStoresCache = new Map();
     const storeDetailCache = new Map();
@@ -636,15 +647,15 @@
       writeLocalJson(LS_STORES_PREFIX + reportValue, storesArr);
     }
 
-    function getDetailCacheKey(sheetName, mcsCode, forceAdmin = null) {
-      const rep = getCurrentReport();
+    function getDetailCacheKey(sheetName, mcsCode, forceAdmin = null, reportValue = null) {
+      const repValue = reportValue || getCurrentReport().value;
       const adminFlag = forceAdmin !== null ? forceAdmin : isAdminAuthenticated;
       const modeTag = adminFlag ? 'ADMIN' : 'USER';
-      return `${rep.value}__${modeTag}__${sheetName}__${mcsCode}`;
+      return `${repValue}__${modeTag}__${sheetName}__${mcsCode}`;
     }
 
-    function getStoreDetailFromCache(sheetName, mcsCode) {
-      const key = getDetailCacheKey(sheetName, mcsCode);
+    function getStoreDetailFromCache(sheetName, mcsCode, forceAdmin = null, reportValue = null) {
+      const key = getDetailCacheKey(sheetName, mcsCode, forceAdmin, reportValue);
       if (storeDetailCache.has(key)) {
         return storeDetailCache.get(key);
       }
@@ -656,9 +667,9 @@
       return null;
     }
 
-    function setDetailCacheForMode(sheetName, mcsCode, storeObj, adminFlag) {
+    function setDetailCacheForMode(sheetName, mcsCode, storeObj, adminFlag, reportValue = null) {
       if (!storeObj) return;
-      const key = getDetailCacheKey(sheetName, mcsCode, adminFlag);
+      const key = getDetailCacheKey(sheetName, mcsCode, adminFlag, reportValue);
       storeDetailCache.set(key, storeObj);
       writeLocalJson(LS_DETAIL_PREFIX + key, storeObj);
     }
@@ -677,20 +688,78 @@
       }
     }
 
-    function handleAdminButtonClick() {
+    function pushAppState(state) {
+      try {
+        history.pushState(state, '', location.href);
+      } catch (e) {}
+    }
+
+    function initHistoryNavigation() {
+      try {
+        history.replaceState({ appView: 'list', guard: false }, '', location.href);
+        history.pushState({ appView: 'list', guard: true }, '', location.href);
+      } catch (e) {}
+      window.addEventListener('popstate', handlePopState);
+    }
+
+    function handlePopState(event) {
+      if (isExitingApp) return;
+      const state = event.state || {};
+      const pending = pendingAfterPopState;
+      pendingAfterPopState = null;
+
+      if (state.appView === 'editor') {
+        closeAdminLoginModalDom();
+        exitBackArmedUntil = 0;
+        if (!currentStore || currentStore.sheet !== state.sheet || currentStore.mcsCode !== state.mcsCode) {
+          openEditor(state.sheet, state.mcsCode, { pushHistory: false });
+        } else {
+          document.getElementById('editorModal').style.display = 'block';
+        }
+      } else if (state.appView === 'admin-login') {
+        openAdminLoginModalDom();
+      } else {
+        closeAdminLoginModalDom();
+        closeEditorDom();
+        if (state.guard === false) {
+          const now = Date.now();
+          if (now <= exitBackArmedUntil) {
+            isExitingApp = true;
+            history.back();
+            return;
+          }
+          exitBackArmedUntil = now + EXIT_BACK_WINDOW_MS;
+          pushAppState({ appView: 'list', guard: true });
+          showToast('再按一次返回即可退出');
+        } else {
+          exitBackArmedUntil = 0;
+        }
+      }
+
+      if (typeof pending === 'function') pending();
+    }
+
+    async function handleAdminButtonClick() {
+      if (editorDirty) {
+        const ok = await flushAutoSave();
+        if (!ok) {
+          showToast('尚有內容未同步，請先按儲存後再切換後台模式');
+          return;
+        }
+      }
       if (isAdminAuthenticated) {
         isAdminAuthenticated = false;
         applyAdminUiState();
         showToast('已登出後台管理');
         if (currentStore) {
-          openEditor(currentStore.sheet, currentStore.mcsCode);
+          openEditor(currentStore.sheet, currentStore.mcsCode, { pushHistory: false });
         }
         return;
       }
       openAdminLoginModal();
     }
 
-    function openAdminLoginModal() {
+    function openAdminLoginModalDom() {
       const modal = document.getElementById('adminLoginModal');
       const input = document.getElementById('txtAdminPwd');
       if (input) input.value = '';
@@ -698,9 +767,24 @@
       setTimeout(() => input && input.focus(), 60);
     }
 
-    function closeAdminLoginModal() {
+    function openAdminLoginModal() {
+      openAdminLoginModalDom();
+      if ((history.state || {}).appView !== 'admin-login') {
+        pushAppState({ appView: 'admin-login' });
+      }
+    }
+
+    function closeAdminLoginModalDom() {
       const modal = document.getElementById('adminLoginModal');
       if (modal) modal.classList.remove('open');
+    }
+
+    function closeAdminLoginModal() {
+      if ((history.state || {}).appView === 'admin-login') {
+        history.back();
+      } else {
+        closeAdminLoginModalDom();
+      }
     }
 
     function handleLoginBackdropClick(e) {
@@ -722,11 +806,19 @@
       const entered = String(input ? input.value : '').trim();
       if (entered === ADMIN_PASSCODE) {
         isAdminAuthenticated = true;
-        closeAdminLoginModal();
         applyAdminUiState();
         showToast('後台登入成功，可調整各機型目標數');
-        if (currentStore) {
-          openEditor(currentStore.sheet, currentStore.mcsCode);
+        const refreshEditor = () => {
+          if (currentStore) {
+            openEditor(currentStore.sheet, currentStore.mcsCode, { pushHistory: false });
+          }
+        };
+        if ((history.state || {}).appView === 'admin-login') {
+          pendingAfterPopState = refreshEditor;
+          history.back();
+        } else {
+          closeAdminLoginModalDom();
+          refreshEditor();
         }
       } else {
         showToast('密碼錯誤，請重新輸入');
@@ -841,15 +933,16 @@
       return fetchWithTimeoutAndRetry(`${SHARED_GAS_URL}?${qs}`, { method: 'GET' }, 45000, 1);
     }
 
-    async function apiPost(payload) {
-      const rep = getCurrentReport();
+    async function apiPost(payload, reportOverride = null, adminOverride = null) {
+      const rep = reportOverride || getCurrentReport();
+      const adminFlag = adminOverride !== null ? adminOverride : isAdminAuthenticated;
       return fetchWithTimeoutAndRetry(SHARED_GAS_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           report: rep.value,
           spreadsheetId: rep.spreadsheetId || '',
-          admin: isAdminAuthenticated ? '1' : '0',
+          admin: adminFlag ? '1' : '0',
           ...payload
         })
       }, 45000, 1);
@@ -1060,7 +1153,7 @@
     }
 
     async function loadAllStoresForCurrentReport(bustCache, preferred = {}, forcedToken = null, isAutoSync = false) {
-      if (isAutoSync && (isBackgroundSyncing || isAdminAuthenticated)) return;
+      if (isAutoSync && isBackgroundSyncing) return;
       const token = forcedToken || activeLoadToken;
       const rep = getCurrentReport();
       const hadExistingStores = allStores.length > 0;
@@ -1103,6 +1196,9 @@
         const nextSerialized = JSON.stringify(liteStores);
 
         nextStores.forEach(st => {
+          if (currentStore && editorDirty && currentStore.sheet === st.sheet && currentStore.mcsCode === st.mcsCode) {
+            return;
+          }
           if (st && st.detail && st.sheet && st.mcsCode) {
             const baseDetail = st.detail;
             const adminDetail = Object.assign({}, baseDetail, {
@@ -1139,18 +1235,80 @@
       }
     }
 
+    async function syncStoreStatuses() {
+      if (statusSyncInFlight || allStores.length === 0) return;
+      const rep = getCurrentReport();
+      statusSyncInFlight = true;
+      try {
+        const res = await apiGet({
+          action: 'statuses',
+          sheet: 'ALL',
+          bust: '0'
+        });
+        if (!res.ok || getCurrentReport().value !== rep.value) return;
+
+        const incoming = res.stores || [];
+        const statusMap = new Map(incoming.map(s => [s.sheet + '__' + s.mcsCode, s.status]));
+        let changed = false;
+        let structureChanged = incoming.length !== allStores.length;
+        let currentStoreExternallyChanged = false;
+
+        allStores.forEach(st => {
+          const nextStatus = statusMap.get(st.sheet + '__' + st.mcsCode);
+          if (nextStatus === undefined) {
+            structureChanged = true;
+            return;
+          }
+          if (nextStatus === st.status) return;
+          const isCurrentDirtyStore = currentStore && editorDirty &&
+            currentStore.sheet === st.sheet && currentStore.mcsCode === st.mcsCode;
+          if (isCurrentDirtyStore) return;
+          st.status = nextStatus;
+          changed = true;
+          if (currentStore && currentStore.sheet === st.sheet && currentStore.mcsCode === st.mcsCode) {
+            currentStoreExternallyChanged = true;
+          }
+        });
+
+        if (structureChanged) {
+          await loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
+          return;
+        }
+        if (changed) {
+          saveReportStoresToCache(rep.value, allStores);
+          renderStores();
+        }
+        if (currentStoreExternallyChanged && currentStore && !editorDirty) {
+          refreshEditorDetailInBackground(currentStore.sheet, currentStore.mcsCode);
+        }
+      } catch (e) {
+        // 背景同步失敗不打擾使用者，下一輪自動重試
+      } finally {
+        statusSyncInFlight = false;
+      }
+    }
+
+    setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncStoreStatuses();
+      }
+    }, STATUS_SYNC_INTERVAL_MS);
+
     setInterval(() => {
       const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
-      if (document.visibilityState === 'visible' && !modalOpen && !isSaving && !isAdminAuthenticated) {
+      if (document.visibilityState === 'visible' && !modalOpen && !isSaving) {
         loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
       }
-    }, AUTO_SYNC_INTERVAL_MS);
+    }, FULL_SYNC_INTERVAL_MS);
 
     document.addEventListener('visibilitychange', () => {
-      const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
-      if (document.visibilityState === 'visible' && !modalOpen && !isSaving && !isAdminAuthenticated) {
-        loadAllStoresForCurrentReport(false, {}, activeLoadToken, true);
+      if (document.visibilityState === 'visible') {
+        syncStoreStatuses();
       }
+    });
+
+    window.addEventListener('focus', () => {
+      syncStoreStatuses();
     });
 
     function setStatusFilter(mode) {
@@ -1255,13 +1413,23 @@
       container.appendChild(frag);
     }
 
-    async function openEditor(sheetName, mcsCode) {
+    async function openEditor(sheetName, mcsCode, options = {}) {
+      const shouldPushHistory = !options || options.pushHistory !== false;
+      if (shouldPushHistory) {
+        const state = history.state || {};
+        if (state.appView !== 'editor' || state.sheet !== sheetName || state.mcsCode !== mcsCode) {
+          pushAppState({ appView: 'editor', sheet: sheetName, mcsCode });
+        }
+      }
+      exitBackArmedUntil = 0;
+
       document.getElementById('edTitle').textContent = `${sheetName}｜${mcsCode}`;
       document.getElementById('editorModal').style.display = 'block';
 
       const cachedDetail = getStoreDetailFromCache(sheetName, mcsCode);
       if (cachedDetail) {
         renderEditorForm(cachedDetail);
+        refreshEditorDetailInBackground(sheetName, mcsCode);
         return;
       }
 
@@ -1288,6 +1456,44 @@
         showToast('載入錯誤：' + err.message);
         closeEditor();
       }
+    }
+
+    async function refreshEditorDetailInBackground(sheetName, mcsCode) {
+      try {
+        const res = await apiGet({
+          action: 'detail',
+          sheet: sheetName,
+          mcsCode,
+          bust: '0',
+          admin: isAdminAuthenticated ? '1' : '0'
+        });
+        if (!res.ok || !res.store) return;
+
+        const modalOpen = document.getElementById('editorModal')?.style.display === 'block';
+        const isCurrentStore = currentStore &&
+          currentStore.sheet === sheetName && currentStore.mcsCode === mcsCode;
+        if (modalOpen && isCurrentStore && (editorDirty || autoSaveInFlight)) return;
+
+        setDetailCacheForMode(sheetName, mcsCode, res.store, isAdminAuthenticated);
+
+        if (modalOpen && isCurrentStore) {
+          const before = JSON.stringify({
+            items: currentStore.allItems || currentStore.items,
+            note: currentStore.note,
+            rmsError: currentStore.rmsError,
+            status: currentStore.status
+          });
+          const after = JSON.stringify({
+            items: res.store.allItems || res.store.items,
+            note: res.store.note,
+            rmsError: res.store.rmsError,
+            status: res.store.status
+          });
+          if (before !== after) {
+            renderEditorForm(res.store);
+          }
+        }
+      } catch (e) {}
     }
 
     function isAbnormalFieldFrontend(val) {
@@ -1395,7 +1601,7 @@
         }
         if (rNum !== null) anyRms = true;
         if (aNum === null || aNum !== t) allArrDone = false;
-        if (rNum === null || rNum !== t) allArrDone = false;
+        if (rNum === null || rNum !== t) allRmsDone = false;
       }
 
       if (allArrDone) return allRmsDone ? '開通完成' : '到貨完成';
@@ -1405,6 +1611,8 @@
     }
 
     function renderEditorForm(st) {
+      editorDirty = false;
+      clearTimeout(autoSaveTimer);
       const rep = getCurrentReport();
       currentStore = JSON.parse(JSON.stringify(st));
       const rawAllItems = Array.isArray(currentStore.allItems) && currentStore.allItems.length > 0
@@ -1437,7 +1645,7 @@
             報表：<strong>${escapeHtml(rep.label)}</strong> ｜ 通路：<strong>${escapeHtml(currentStore.sheet)}</strong> ｜ CODE：<strong>${escapeHtml(currentStore.mcsCode)}</strong>
           </div>
           <div style="font-size:13px;color:#6b7280;margin-top:4px;">
-            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong>${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
+            MD：<strong>${escapeHtml(currentStore.md || '-')}</strong> ｜ 區域：${escapeHtml(currentStore.area || '-')} / ${escapeHtml(currentStore.subArea || '-')} ｜ 狀態：<strong id="edStatusLabel">${escapeHtml(currentStore.status)}</strong>${isAdminAuthenticated ? ' ｜ <strong style="color:#9a3412;">後台全報表欄位（共 ' + currentStore.items.length + ' 項，可改目標數）</strong>' : ''}
           </div>
         </div>
       `;
@@ -1506,14 +1714,15 @@
         <div class="panel">
           <div style="margin-bottom:10px;">
             <label for="edNote">備註</label>
-            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="輸入現場狀況或備註..." />
+            <input id="edNote" type="text" value="${escapeAttr(currentStore.note)}" placeholder="輸入現場狀況或備註..." oninput="onEditorTextInput()" />
           </div>
           <div>
             <label for="edRmsErr">RMS 異常備註（異常請填 V）</label>
-            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="若 RMS 異常請輸入 V" />
+            <input id="edRmsErr" type="text" value="${escapeAttr(currentStore.rmsError)}" placeholder="若 RMS 異常請輸入 V" oninput="onEditorTextInput()" />
           </div>
         </div>
 
+        <div id="edSyncStatus" style="font-size:13px;color:#6b7280;text-align:center;margin-bottom:8px;">修改後將自動同步至試算表</div>
         <button class="btn-primary save-btn" id="btnSave" onclick="submitUpdate()">${isAdminAuthenticated ? '後台儲存並同步至總表' : '儲存並同步至總表'}</button>
       `;
 
@@ -1545,25 +1754,57 @@
           ? 'border-green'
           : (mode === 'blue' ? 'border-blue' : (mode === 'zero' ? 'border-zero' : 'border-red'))
       );
+
+      updateEditorStatusLabel();
+      markEditorDirty();
     }
 
-    function closeEditor() {
-      document.getElementById('editorModal').style.display = 'none';
-      currentStore = null;
+    function onEditorTextInput() {
+      updateEditorStatusLabel();
+      markEditorDirty();
     }
 
-    async function submitUpdate() {
-      if (!currentStore || isSaving) return;
-      isSaving = true;
-
-      const btn = document.getElementById('btnSave');
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = '同步寫入中...';
+    function setEditorSyncStatus(text, snapshot = null) {
+      const el = document.getElementById('edSyncStatus');
+      if (!el) return;
+      if (snapshot && (!currentStore || currentStore.sheet !== snapshot.sheet || currentStore.mcsCode !== snapshot.mcsCode)) {
+        return;
       }
+      el.textContent = text;
+    }
 
-      const inputs = document.querySelectorAll('#edBody input[data-idx]');
-      inputs.forEach(inp => {
+    function updateEditorStatusLabel() {
+      if (!currentStore) return;
+      const rmsErrVal = document.getElementById('edRmsErr')?.value ?? currentStore.rmsError ?? '';
+      const status = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
+      currentStore.status = status;
+      const label = document.getElementById('edStatusLabel');
+      if (label) label.textContent = status;
+
+      const idx = allStores.findIndex(x => x.sheet === currentStore.sheet && x.mcsCode === currentStore.mcsCode);
+      if (idx !== -1 && allStores[idx].status !== status) {
+        allStores[idx] = Object.assign({}, allStores[idx], { status });
+        saveReportStoresToCache(getCurrentReport().value, allStores);
+        renderStores();
+      }
+    }
+
+    function markEditorDirty() {
+      editorDirty = true;
+      setEditorSyncStatus('待同步…');
+      scheduleAutoSave();
+    }
+
+    function scheduleAutoSave(delay = AUTO_SAVE_DELAY_MS) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = setTimeout(() => {
+        flushAutoSave();
+      }, delay);
+    }
+
+    function captureEditorSnapshot() {
+      if (!currentStore) return null;
+      document.querySelectorAll('#edBody input[data-idx]').forEach(inp => {
         const idx = Number(inp.getAttribute('data-idx'));
         const field = inp.getAttribute('data-field');
         if (currentStore.items[idx]) {
@@ -1571,9 +1812,9 @@
         }
       });
 
-      const noteVal = document.getElementById('edNote')?.value ?? '';
-      const rmsErrVal = document.getElementById('edRmsErr')?.value ?? '';
-
+      const noteVal = document.getElementById('edNote')?.value ?? currentStore.note ?? '';
+      const rmsErrVal = document.getElementById('edRmsErr')?.value ?? currentStore.rmsError ?? '';
+      const status = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
       const compactItems = currentStore.items.map(x => {
         const itemObj = {
           key: x.key,
@@ -1585,72 +1826,199 @@
         }
         return itemObj;
       });
+      const syncedAllItems = (Array.isArray(currentStore.allItems) && currentStore.allItems.length > 0
+        ? currentStore.allItems
+        : currentStore.items
+      ).map(ai => {
+        const edited = currentStore.items.find(x => x.key === ai.key);
+        return edited
+          ? Object.assign({}, ai, { target: edited.target, arrival: edited.arrival, rms: edited.rms })
+          : ai;
+      });
+      const detailBase = JSON.parse(JSON.stringify(Object.assign({}, currentStore, {
+        status,
+        note: noteVal,
+        rmsError: rmsErrVal,
+        items: currentStore.items,
+        allItems: syncedAllItems
+      })));
 
-      const payload = {
+      return {
         sheet: currentStore.sheet,
         mcsCode: currentStore.mcsCode,
         items: compactItems,
         note: noteVal,
-        rmsError: rmsErrVal
+        rmsError: rmsErrVal,
+        admin: isAdminAuthenticated,
+        report: getCurrentReport(),
+        status,
+        detailBase
       };
+    }
 
-      const rep = getCurrentReport();
-      const targetSheet = currentStore.sheet;
-      const targetCode = currentStore.mcsCode;
-      const activeModeAtSubmit = isAdminAuthenticated;
-      const prevDetail = getStoreDetailFromCache(targetSheet, targetCode);
-      const targetIdx = allStores.findIndex(x => x.sheet === targetSheet && x.mcsCode === targetCode);
-      const prevStoreSummary = targetIdx !== -1 ? Object.assign({}, allStores[targetIdx]) : null;
+    function snapshotKey(snapshot) {
+      return JSON.stringify([
+        snapshot.report.value,
+        snapshot.sheet,
+        snapshot.mcsCode,
+        snapshot.admin,
+        snapshot.items,
+        snapshot.note,
+        snapshot.rmsError
+      ]);
+    }
 
-      const optimisticStatus = estimateLocalStoreStatus(currentStore.items, rmsErrVal);
-      const optimisticDetail = Object.assign({}, currentStore, {
-        status: optimisticStatus,
-        note: noteVal,
-        rmsError: rmsErrVal
-      });
-      setDetailCacheForMode(targetSheet, targetCode, optimisticDetail, activeModeAtSubmit);
+    function isSnapshotAutoSavable(snapshot) {
+      return snapshot.items.every(it =>
+        ['target', 'arrival', 'rms'].every(field =>
+          it[field] === undefined ||
+          String(it[field]).trim() === '' ||
+          parseNumOrNull(it[field]) !== null
+        )
+      );
+    }
 
-      if (targetIdx !== -1) {
-        allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: optimisticStatus });
-        saveReportStoresToCache(rep.value, allStores);
+    async function flushAutoSave() {
+      if (!currentStore || !editorDirty) return true;
+      const snapshot = captureEditorSnapshot();
+      if (!snapshot) return true;
+      if (!isSnapshotAutoSavable(snapshot)) {
+        setEditorSyncStatus('內容含非數字，尚未自動同步，請確認後按儲存');
+        return false;
+      }
+      return saveSnapshot(snapshot, { auto: true });
+    }
+
+    async function saveSnapshot(snapshot, options = {}) {
+      if (!snapshot) return false;
+      if (autoSaveInFlight) {
+        queuedSave = { snapshot, options };
+        setEditorSyncStatus('同步中…', snapshot);
+        return false;
       }
 
-      closeEditor();
-      renderStores();
-      showToast('已送出，背景同步至試算表中...');
+      autoSaveInFlight = true;
+      isSaving = true;
+      const rep = snapshot.report;
+      const prevDetail = getStoreDetailFromCache(snapshot.sheet, snapshot.mcsCode, snapshot.admin, rep.value);
+      let prevStatus = null;
+
+      setDetailCacheForMode(snapshot.sheet, snapshot.mcsCode, snapshot.detailBase, snapshot.admin, rep.value);
+      if (getCurrentReport().value === rep.value) {
+        const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
+        if (idx !== -1) {
+          prevStatus = allStores[idx].status;
+          allStores[idx] = Object.assign({}, allStores[idx], { status: snapshot.status });
+          saveReportStoresToCache(rep.value, allStores);
+          renderStores();
+        }
+      }
+      setEditorSyncStatus(options.auto ? '自動同步中…' : '同步中…', snapshot);
 
       try {
-        const res = await apiPost(payload);
-        isSaving = false;
+        const res = await apiPost({
+          sheet: snapshot.sheet,
+          mcsCode: snapshot.mcsCode,
+          items: snapshot.items,
+          note: snapshot.note,
+          rmsError: snapshot.rmsError
+        }, rep, snapshot.admin);
         if (!res.ok) {
-          if (prevDetail) setDetailCacheForMode(targetSheet, targetCode, prevDetail, activeModeAtSubmit);
-          if (prevStoreSummary && targetIdx !== -1) {
-            allStores[targetIdx] = prevStoreSummary;
-            saveReportStoresToCache(rep.value, allStores);
-            renderStores();
-          }
-          return showToast(res.message || '寫入失敗，已還原顯示');
+          throw new Error(res.message || '寫入失敗');
         }
 
         if (res.store) {
-          setDetailCacheForMode(targetSheet, targetCode, res.store, activeModeAtSubmit);
+          setDetailCacheForMode(snapshot.sheet, snapshot.mcsCode, res.store, snapshot.admin, rep.value);
         }
-        if (targetIdx !== -1 && res.status) {
-          allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
-          saveReportStoresToCache(rep.value, allStores);
-          renderStores();
+        if (getCurrentReport().value === rep.value && res.status) {
+          const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
+          if (idx !== -1) {
+            allStores[idx] = Object.assign({}, allStores[idx], { status: res.status });
+            saveReportStoresToCache(rep.value, allStores);
+            renderStores();
+          }
         }
-        showToast(res.message || '已同步');
+
+        const isCurrentStore = currentStore &&
+          currentStore.sheet === snapshot.sheet && currentStore.mcsCode === snapshot.mcsCode;
+        if (isCurrentStore) {
+          const latest = captureEditorSnapshot();
+          if (latest && snapshotKey(latest) === snapshotKey(snapshot)) {
+            editorDirty = false;
+            setEditorSyncStatus('已同步 ' + new Date().toLocaleTimeString('zh-TW', { hour12: false }), snapshot);
+          } else {
+            editorDirty = true;
+            scheduleAutoSave(800);
+          }
+        }
+
+        if (!options.auto) {
+          showToast(res.message || '已同步');
+        }
+        return true;
       } catch (err) {
-        isSaving = false;
-        if (prevDetail) setDetailCacheForMode(targetSheet, targetCode, prevDetail, activeModeAtSubmit);
-        if (prevStoreSummary && targetIdx !== -1) {
-          allStores[targetIdx] = prevStoreSummary;
-          saveReportStoresToCache(rep.value, allStores);
-          renderStores();
+        setEditorSyncStatus('同步失敗：' + err.message + '（可按儲存重試）', snapshot);
+        const hasNewerEdits = currentStore && editorDirty &&
+          currentStore.sheet === snapshot.sheet && currentStore.mcsCode === snapshot.mcsCode;
+        if (!hasNewerEdits) {
+          if (prevDetail) {
+            setDetailCacheForMode(snapshot.sheet, snapshot.mcsCode, prevDetail, snapshot.admin, rep.value);
+          }
+          if (getCurrentReport().value === rep.value && prevStatus !== null) {
+            const idx = allStores.findIndex(x => x.sheet === snapshot.sheet && x.mcsCode === snapshot.mcsCode);
+            if (idx !== -1) {
+              allStores[idx] = Object.assign({}, allStores[idx], { status: prevStatus });
+              saveReportStoresToCache(rep.value, allStores);
+              renderStores();
+            }
+          }
         }
-        showToast('寫入錯誤：' + err.message);
+        showToast((options.auto ? '自動同步失敗：' : '寫入錯誤：') + err.message);
+        return false;
+      } finally {
+        autoSaveInFlight = false;
+        isSaving = false;
+        if (queuedSave) {
+          const next = queuedSave;
+          queuedSave = null;
+          saveSnapshot(next.snapshot, next.options);
+        }
       }
+    }
+
+    function closeEditorDom() {
+      if (currentStore && editorDirty) {
+        const snapshot = captureEditorSnapshot();
+        if (snapshot && isSnapshotAutoSavable(snapshot)) {
+          editorDirty = false;
+          saveSnapshot(snapshot, { auto: true });
+        } else {
+          showToast('有未同步的異常內容，請重新開啟該門市確認');
+        }
+      }
+      document.getElementById('editorModal').style.display = 'none';
+      currentStore = null;
+      editorDirty = false;
+      clearTimeout(autoSaveTimer);
+    }
+
+    function closeEditor() {
+      if ((history.state || {}).appView === 'editor') {
+        history.back();
+      } else {
+        closeEditorDom();
+      }
+    }
+
+    async function submitUpdate() {
+      if (!currentStore) return;
+      clearTimeout(autoSaveTimer);
+      const snapshot = captureEditorSnapshot();
+      editorDirty = false;
+      closeEditor();
+      renderStores();
+      showToast('已送出，背景同步至試算表中...');
+      await saveSnapshot(snapshot, { auto: false });
     }
 
     function escapeHtml(s) {
@@ -1664,6 +2032,7 @@
     }
 
     window.addEventListener('DOMContentLoaded', () => {
+      initHistoryNavigation();
       applyAdminUiState();
 
       const selRep = document.getElementById('selReport');
