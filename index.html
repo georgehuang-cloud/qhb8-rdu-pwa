@@ -655,15 +655,18 @@
       return null;
     }
 
-    function setDetailCacheBothModes(sheetName, mcsCode, storeObj) {
+    function setDetailCacheCurrentAndBoth(sheetName, mcsCode, storeObj, persistBoth = false) {
       if (!storeObj) return;
       const rep = getCurrentReport();
-      const userKey = `${rep.value}__USER__${sheetName}__${mcsCode}`;
-      const adminKey = `${rep.value}__ADMIN__${sheetName}__${mcsCode}`;
-      storeDetailCache.set(userKey, storeObj);
-      storeDetailCache.set(adminKey, storeObj);
-      writeLocalJson(LS_DETAIL_PREFIX + userKey, storeObj);
-      writeLocalJson(LS_DETAIL_PREFIX + adminKey, storeObj);
+      const curKey = getDetailCacheKey(sheetName, mcsCode);
+      storeDetailCache.set(curKey, storeObj);
+      writeLocalJson(LS_DETAIL_PREFIX + curKey, storeObj);
+
+      if (persistBoth) {
+        const otherTag = isAdminAuthenticated ? 'USER' : 'ADMIN';
+        const otherKey = `${rep.value}__${otherTag}__${sheetName}__${mcsCode}`;
+        storeDetailCache.set(otherKey, storeObj);
+      }
     }
 
     function applyAdminUiState() {
@@ -1258,7 +1261,7 @@
           closeEditor();
           return;
         }
-        setDetailCacheBothModes(sheetName, mcsCode, res.store);
+        setDetailCacheCurrentAndBoth(sheetName, mcsCode, res.store, false);
         if (document.getElementById('editorModal').style.display === 'block') {
           renderEditorForm(res.store);
         }
@@ -1585,7 +1588,7 @@
         note: noteVal,
         rmsError: rmsErrVal
       });
-      setDetailCacheBothModes(targetSheet, targetCode, optimisticDetail);
+      setDetailCacheCurrentAndBoth(targetSheet, targetCode, optimisticDetail, false);
 
       if (targetIdx !== -1) {
         allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: optimisticStatus });
@@ -1600,7 +1603,7 @@
         const res = await apiPost(payload);
         isSaving = false;
         if (!res.ok) {
-          if (prevDetail) setDetailCacheBothModes(targetSheet, targetCode, prevDetail);
+          if (prevDetail) setDetailCacheCurrentAndBoth(targetSheet, targetCode, prevDetail, false);
           if (prevStoreSummary && targetIdx !== -1) {
             allStores[targetIdx] = prevStoreSummary;
             saveReportStoresToCache(rep.value, allStores);
@@ -1610,7 +1613,7 @@
         }
 
         if (res.store) {
-          setDetailCacheBothModes(targetSheet, targetCode, res.store);
+          setDetailCacheCurrentAndBoth(targetSheet, targetCode, res.store, false);
         }
         if (targetIdx !== -1 && res.status) {
           allStores[targetIdx] = Object.assign({}, allStores[targetIdx], { status: res.status });
@@ -1620,7 +1623,7 @@
         showToast(res.message || '已同步');
       } catch (err) {
         isSaving = false;
-        if (prevDetail) setDetailCacheBothModes(targetSheet, targetCode, prevDetail);
+        if (prevDetail) setDetailCacheCurrentAndBoth(targetSheet, targetCode, prevDetail, false);
         if (prevStoreSummary && targetIdx !== -1) {
           allStores[targetIdx] = prevStoreSummary;
           saveReportStoresToCache(rep.value, allStores);
