@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qhb8-rdu-pwa-v12'; // 每次改版都換成新的名稱（例如 v4、v5）
+const CACHE_NAME = 'qhb8-rdu-pwa-v13'; // 每次改版都換成新的名稱（例如 v4、v5）
 const STATIC_ASSETS = [
   './',
   './index.html',
